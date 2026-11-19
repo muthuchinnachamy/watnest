@@ -18,6 +18,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
+import { ConsentBadge } from '@/components/contacts/consent-badge';
+import { ConsentPanel } from '@/components/contacts/consent-panel';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Phone,
@@ -344,9 +346,12 @@ export function ContactDetailView({
                   </AvatarFallback>
                 </Avatar>
                 <div className="flex-1 min-w-0">
-                  <SheetTitle className="text-white truncate">
-                    {contact.name || 'Unknown'}
-                  </SheetTitle>
+                  <div className="flex items-center gap-2">
+                    <SheetTitle className="text-white truncate">
+                      {contact.name || 'Unknown'}
+                    </SheetTitle>
+                    <ConsentBadge status={contact.opt_in_status} />
+                  </div>
                   <SheetDescription className="text-slate-400 text-xs mt-0.5">
                     Contact details
                   </SheetDescription>
@@ -388,6 +393,12 @@ export function ContactDetailView({
                   className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
                 >
                   Details
+                </TabsTrigger>
+                <TabsTrigger
+                  value="consent"
+                  className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+                >
+                  Consent
                 </TabsTrigger>
                 <TabsTrigger
                   value="tags"
@@ -466,6 +477,17 @@ export function ContactDetailView({
                     Save Changes
                   </Button>
                 </div>
+              </TabsContent>
+
+              {/* Consent Tab */}
+              <TabsContent value="consent" className="flex-1 overflow-y-auto px-4 py-3">
+                <ConsentPanel
+                  contact={contact}
+                  onUpdated={() => {
+                    fetchContact();
+                    onUpdated();
+                  }}
+                />
               </TabsContent>
 
               {/* Tags Tab */}

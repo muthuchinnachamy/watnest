@@ -16,6 +16,20 @@ export interface Profile {
   created_at: string;
 }
 
+export type OptInStatus = 'pending' | 'yes' | 'no';
+
+/** Where a contact's consent decision was captured — kept in sync with
+ *  CONSENT_SOURCES in src/lib/contacts/consent.ts. */
+export type OptInSource =
+  | 'qr'
+  | 'link'
+  | 'keyword'
+  | 'broadcast_yes'
+  | 'import'
+  | 'manual'
+  | 'bill'
+  | 'referral';
+
 export interface Contact {
   id: string;
   user_id: string;
@@ -24,8 +38,28 @@ export interface Contact {
   email?: string;
   company?: string;
   avatar_url?: string;
+  opt_in_status: OptInStatus;
+  opt_in_at?: string;
+  opt_out_at?: string;
+  opt_in_source?: OptInSource;
+  consent_text?: string;
+  tenant_id?: string;
   created_at: string;
   updated_at: string;
+}
+
+export type ConsentEventType = 'opt_in' | 'opt_out' | 'reset';
+
+export interface ContactConsentEvent {
+  id: string;
+  user_id: string;
+  tenant_id?: string;
+  contact_id: string | null;
+  event: ConsentEventType;
+  source?: string;
+  consent_text?: string;
+  raw_message_id?: string;
+  created_at: string;
 }
 
 export interface Tag {

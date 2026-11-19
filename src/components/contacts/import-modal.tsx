@@ -2,6 +2,7 @@
 
 import { useState, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { normalizeToE164IN } from '@/lib/whatsapp/phone-utils';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -12,7 +13,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Upload, FileText, Loader2, CheckCircle, XCircle } from 'lucide-react';
+import { Upload, FileText, Loader2, CheckCircle, XCircle, AlertTriangle } from 'lucide-react';
 
 interface ImportModalProps {
   open: boolean;
@@ -25,6 +26,12 @@ interface ParsedRow {
   name?: string;
   email?: string;
   company?: string;
+}
+
+interface ImportResult {
+  created: number;
+  duplicates: number;
+  invalid: number;
 }
 
 function parseCSV(text: string): ParsedRow[] {
@@ -84,7 +91,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
   const [file, setFile] = useState<File | null>(null);
   const [parsedRows, setParsedRows] = useState<ParsedRow[]>([]);
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ imported: number; failed: number } | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
 
   function reset() {
     setFile(null);
@@ -128,48 +135,95 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       const user = session?.user;
       if (!user) throw new Error('Not authenticated');
 
-      let imported = 0;
-      let failed = 0;
+      // Existing contacts for this account — used to dedupe the import
+      // against what's already in the CRM. Normalize to the same
+      // E.164 key the new rows use; an existing row whose stored
+      // phone doesn't normalize cleanly (legacy data) still gets a
+      // best-effort digits-only key so obvious dupes still match.
+      const { data: existingContacts } = await supabase
+        .from('contacts')
+        .select('phone')
+        .eq('user_id', user.id);
 
-      // Batch insert in chunks of 50
-      const chunkSize = 50;
-      for (let i = 0; i < parsedRows.length; i += chunkSize) {
-        const chunk = parsedRows.slice(i, i + chunkSize);
-        const rows = chunk.map((row) => ({
+      const existingKeys = new Set<string>();
+      for (const row of existingContacts ?? []) {
+        const key = normalizeToE164IN(row.phone) ?? row.phone.replace(/\D/g, '');
+        if (key) existingKeys.add(key);
+      }
+
+      let created = 0;
+      let duplicates = 0;
+      let invalid = 0;
+      const toInsert: {
+        user_id: string;
+        phone: string;
+        name: string | null;
+        email: string | null;
+        company: string | null;
+        opt_in_status: 'pending';
+        opt_in_source: 'import';
+      }[] = [];
+
+      // Dedupe both against existing contacts AND against earlier rows
+      // in this same file — a CSV with the same customer twice must
+      // only create one contact.
+      const seenInFile = new Set<string>();
+
+      for (const row of parsedRows) {
+        const normalized = normalizeToE164IN(row.phone);
+        if (!normalized) {
+          invalid++;
+          continue;
+        }
+        if (existingKeys.has(normalized) || seenInFile.has(normalized)) {
+          duplicates++;
+          continue;
+        }
+        seenInFile.add(normalized);
+        toInsert.push({
           user_id: user.id,
-          phone: row.phone,
+          phone: normalized,
           name: row.name || null,
           email: row.email || null,
           company: row.company || null,
-        }));
+          opt_in_status: 'pending',
+          opt_in_source: 'import',
+        });
+      }
 
-        const { data, error } = await supabase
-          .from('contacts')
-          .insert(rows)
-          .select('id');
+      // Batch insert in chunks of 50
+      const chunkSize = 50;
+      for (let i = 0; i < toInsert.length; i += chunkSize) {
+        const chunk = toInsert.slice(i, i + chunkSize);
+
+        const { data, error } = await supabase.from('contacts').insert(chunk).select('id');
 
         if (error) {
-          // Try individual inserts for this chunk
-          for (const row of rows) {
+          // Try individual inserts for this chunk so one bad row
+          // doesn't sink the rest of the batch.
+          for (const row of chunk) {
             const { error: singleErr } = await supabase.from('contacts').insert(row);
             if (singleErr) {
-              failed++;
+              invalid++;
             } else {
-              imported++;
+              created++;
             }
           }
         } else {
-          imported += data?.length ?? chunk.length;
+          created += data?.length ?? chunk.length;
         }
       }
 
-      setResult({ imported, failed });
-      if (imported > 0) {
-        toast.success(`${imported} contact${imported !== 1 ? 's' : ''} imported`);
+      setResult({ created, duplicates, invalid });
+      if (created > 0) {
+        toast.success(`${created} contact${created !== 1 ? 's' : ''} imported`);
         onImported();
       }
-      if (failed > 0) {
-        toast.error(`${failed} contact${failed !== 1 ? 's' : ''} failed to import`);
+      if (duplicates > 0) {
+        toast.info(`${duplicates} duplicate${duplicates !== 1 ? 's' : ''} skipped`);
+      }
+      if (invalid > 0) {
+        toast.error(`${invalid} invalid phone number${invalid !== 1 ? 's' : ''} skipped`);
       }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Import failed';
@@ -188,7 +242,8 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
           <DialogTitle className="text-white">Import Contacts</DialogTitle>
           <DialogDescription className="text-slate-400">
             Upload a CSV file with a &quot;phone&quot; column (required). Optional columns:
-            name, email, company.
+            name, email, company. Numbers are normalized to +91 and new contacts start as
+            Pending — opt them in before sending marketing broadcasts.
           </DialogDescription>
         </DialogHeader>
 
@@ -267,17 +322,23 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
           {result && (
             <div className="rounded-lg border border-slate-700 p-4 space-y-2">
               <p className="text-sm font-medium text-white">Import Complete</p>
-              <div className="flex items-center gap-4">
-                {result.imported > 0 && (
+              <div className="flex flex-wrap items-center gap-4">
+                {result.created > 0 && (
                   <div className="flex items-center gap-1.5 text-primary text-sm">
                     <CheckCircle className="size-4" />
-                    {result.imported} imported
+                    {result.created} created
                   </div>
                 )}
-                {result.failed > 0 && (
+                {result.duplicates > 0 && (
+                  <div className="flex items-center gap-1.5 text-amber-400 text-sm">
+                    <AlertTriangle className="size-4" />
+                    {result.duplicates} duplicate{result.duplicates !== 1 ? 's' : ''} skipped
+                  </div>
+                )}
+                {result.invalid > 0 && (
                   <div className="flex items-center gap-1.5 text-red-400 text-sm">
                     <XCircle className="size-4" />
-                    {result.failed} failed
+                    {result.invalid} invalid number{result.invalid !== 1 ? 's' : ''} skipped
                   </div>
                 )}
               </div>

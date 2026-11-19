@@ -102,3 +102,49 @@ export function phoneVariants(sanitized: string): string[] {
 export function isRecipientNotAllowedError(message: string): boolean {
   return /131030|not in allowed list|not in the allowed list/i.test(message)
 }
+
+/**
+ * Normalize an Indian phone number to E.164 (+91XXXXXXXXXX).
+ *
+ * Accepts the shapes a shop owner's CSV/contact book actually contains:
+ *   "9876543210"        — bare 10-digit mobile
+ *   "+91 98765 43210"   — already E.164, with formatting noise
+ *   "091 98765 43210"   — domestic trunk-0 prefix + country code
+ *   "098765 43210"      — domestic trunk-0 prefix, no country code
+ *
+ * Only accepts a 10-digit subscriber number starting 6-9 (India's
+ * mobile number range) — landlines aren't WhatsApp-reachable, so
+ * rejecting them here is correct for a WhatsApp CRM import, not a
+ * gap. Returns null for anything that doesn't resolve to exactly
+ * that shape.
+ */
+export function normalizeToE164IN(raw: string): string | null {
+  if (!raw) return null
+  const digits = raw.replace(/\D/g, '')
+
+  const isMobile = (ten: string) => /^[6-9]\d{9}$/.test(ten)
+
+  // Bare 10-digit mobile.
+  if (digits.length === 10 && isMobile(digits)) {
+    return `+91${digits}`
+  }
+
+  // Domestic trunk-0 prefix, no country code: "0" + 10-digit mobile.
+  if (digits.length === 11 && digits.startsWith('0') && isMobile(digits.slice(1))) {
+    return `+91${digits.slice(1)}`
+  }
+
+  // Country code 91 + 10-digit mobile (the +91 case, "+" already
+  // stripped by the \D replace above).
+  if (digits.length === 12 && digits.startsWith('91') && isMobile(digits.slice(2))) {
+    return `+${digits}`
+  }
+
+  // Domestic trunk-0 + country code 91 + 10-digit mobile — unusual
+  // but seen in hand-typed contact books ("0" kept out of habit).
+  if (digits.length === 13 && digits.startsWith('091') && isMobile(digits.slice(3))) {
+    return `+91${digits.slice(3)}`
+  }
+
+  return null
+}

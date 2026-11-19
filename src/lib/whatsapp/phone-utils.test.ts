@@ -3,6 +3,7 @@ import {
   isRecipientNotAllowedError,
   isValidE164,
   normalizePhone,
+  normalizeToE164IN,
   phoneVariants,
   phonesMatch,
   sanitizePhoneForMeta,
@@ -133,6 +134,48 @@ describe("phoneVariants", () => {
   it("returns just the original when the number is too short for any CC slice", () => {
     // 1-char input is shorter than all ccLen values; both loops skip.
     expect(phoneVariants("1")).toEqual(["1"]);
+  });
+});
+
+describe("normalizeToE164IN", () => {
+  it("returns null for falsy input", () => {
+    expect(normalizeToE164IN("")).toBeNull();
+  });
+
+  it("prefixes a bare 10-digit mobile number with +91", () => {
+    expect(normalizeToE164IN("9876543210")).toBe("+919876543210");
+  });
+
+  it("accepts an already-E.164 +91 number, with formatting noise", () => {
+    expect(normalizeToE164IN("+91 98765 43210")).toBe("+919876543210");
+    expect(normalizeToE164IN("+91-98765-43210")).toBe("+919876543210");
+  });
+
+  it("strips a domestic trunk-0 prefix", () => {
+    expect(normalizeToE164IN("09876543210")).toBe("+919876543210");
+  });
+
+  it("strips a domestic trunk-0 prefix even with the country code present", () => {
+    expect(normalizeToE164IN("0919876543210")).toBe("+919876543210");
+  });
+
+  it("ignores spaces and dashes anywhere in the number", () => {
+    expect(normalizeToE164IN("98765 43210")).toBe("+919876543210");
+    expect(normalizeToE164IN("98765-43210")).toBe("+919876543210");
+  });
+
+  it("rejects numbers that don't start in the Indian mobile range 6-9", () => {
+    expect(normalizeToE164IN("1234567890")).toBeNull();
+    expect(normalizeToE164IN("0441234567")).toBeNull(); // landline-shaped, not 10 digits after trunk-0
+  });
+
+  it("rejects too-short and too-long inputs", () => {
+    expect(normalizeToE164IN("98765")).toBeNull();
+    expect(normalizeToE164IN("9876543210123456")).toBeNull();
+  });
+
+  it("rejects non-numeric garbage", () => {
+    expect(normalizeToE164IN("not-a-phone")).toBeNull();
   });
 });
 
