@@ -185,7 +185,10 @@ export async function POST(request: Request) {
   return NextResponse.json({ status: 'received' }, { status: 200 })
 }
 
-async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
+// Exported for tests (src/app/api/whatsapp/webhook/route.test.ts) — Next.js
+// only looks for the GET/POST exports above, so this extra export has no
+// effect on the deployed route.
+export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
   if (!body.entry) return
 
   for (const entry of body.entry) {
@@ -446,6 +449,43 @@ async function handleReaction(
   }
 }
 
+/**
+ * Best-effort replay-visibility log (migration 014's webhook_events).
+ * Never the enforcement mechanism for idempotency — that's the
+ * partial unique index on messages.message_id, enforced by
+ * insert_inbound_message() — so a failure here must not interrupt
+ * message processing. Upserts by provider_event_id: a redelivered
+ * webhook updates processed_at/error on the same row instead of
+ * creating a new one.
+ */
+async function logWebhookEvent(
+  userId: string | null,
+  providerEventId: string,
+  error: string | null
+) {
+  try {
+    const { error: logErr } = await supabaseAdmin()
+      .from('webhook_events')
+      .upsert(
+        {
+          user_id: userId,
+          provider_event_id: providerEventId,
+          processed_at: new Date().toISOString(),
+          error,
+        },
+        { onConflict: 'provider_event_id' }
+      )
+    if (logErr) {
+      console.warn('[webhook] webhook_events log failed:', logErr.message)
+    }
+  } catch (err) {
+    console.warn(
+      '[webhook] webhook_events log threw:',
+      err instanceof Error ? err.message : err
+    )
+  }
+}
+
 async function processMessage(
   message: WhatsAppMessage,
   contact: { profile: { name: string }; wa_id: string },
@@ -499,10 +539,6 @@ async function processMessage(
     }
   }
 
-  // Insert message — field names MUST match the messages table schema
-  // (see supabase/migrations/001_initial_schema.sql):
-  //   conversation_id, sender_type, content_type, content_text,
-  //   media_url, template_name, message_id, status, created_at
   // `mediaType` is intentionally unused — the schema has no media_type
   // column; the MIME type is only used to construct the proxy URL during
   // parseMessageContent. Silence the unused-var warning:
@@ -534,26 +570,43 @@ async function processMessage(
     .eq('sender_type', 'customer')
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
 
-  const { error: msgError } = await supabaseAdmin().from('messages').insert({
-    conversation_id: conversation.id,
-    sender_type: 'customer',
-    content_type: contentType,
-    content_text: contentText,
-    media_url: mediaUrl,
-    message_id: message.id,
-    status: 'delivered',
-    created_at: new Date(parseInt(message.timestamp) * 1000).toISOString(),
-    reply_to_message_id: replyToInternalId,
-    // Only populated for content_type='interactive'. Migration 010 added
-    // the column; null for every other content_type so existing inserts
-    // behave identically.
-    interactive_reply_id: interactiveReplyId,
-  })
+  // Insert via insert_inbound_message() (migration 014) — an
+  // INSERT ... ON CONFLICT (message_id) DO NOTHING under the hood, so
+  // a Meta-redelivered webhook for a message we already have never
+  // creates a second row. `inserted` comes back NULL (every field)
+  // when the conflict branch fired.
+  const { data: inserted, error: msgError } = await supabaseAdmin().rpc(
+    'insert_inbound_message',
+    {
+      p_conversation_id: conversation.id,
+      p_content_type: contentType,
+      p_content_text: contentText,
+      p_media_url: mediaUrl,
+      p_message_id: message.id,
+      p_created_at: new Date(parseInt(message.timestamp) * 1000).toISOString(),
+      p_reply_to_message_id: replyToInternalId,
+      p_interactive_reply_id: interactiveReplyId,
+    }
+  )
 
   if (msgError) {
     console.error('Error inserting message:', msgError)
+    await logWebhookEvent(userId, message.id, msgError.message)
     return
   }
+
+  if (!inserted?.id) {
+    // Duplicate delivery of a message we've already processed — ack
+    // and stop here. No conversation update, no flows/automations
+    // dispatch below: all of that already ran on the first delivery,
+    // and re-running it would double-count unread_count and re-fire
+    // triggers for content the customer only sent once.
+    console.log('[webhook] duplicate inbound message ignored:', message.id)
+    await logWebhookEvent(userId, message.id, null)
+    return
+  }
+
+  await logWebhookEvent(userId, message.id, null)
 
   // Update conversation
   const { error: convError } = await supabaseAdmin()

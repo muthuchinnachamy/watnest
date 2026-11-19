@@ -1562,3 +1562,72 @@ REVOKE ALL ON FUNCTION record_consent_event(UUID, TEXT, TEXT, TEXT, TEXT) FROM P
 REVOKE ALL ON FUNCTION record_consent_event(UUID, TEXT, TEXT, TEXT, TEXT) FROM anon;
 GRANT EXECUTE ON FUNCTION record_consent_event(UUID, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;
 
+-- ============================================================
+-- 014_message_dedup.sql — Idempotent inbound message inserts
+-- ============================================================
+WITH ranked AS (
+  SELECT id,
+         ROW_NUMBER() OVER (
+           PARTITION BY message_id ORDER BY created_at ASC, id ASC
+         ) AS rn
+  FROM messages
+  WHERE message_id IS NOT NULL
+)
+DELETE FROM messages
+WHERE id IN (SELECT id FROM ranked WHERE rn > 1);
+
+DROP INDEX IF EXISTS idx_messages_message_id;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_message_id_unique
+  ON messages(message_id)
+  WHERE message_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION insert_inbound_message(
+  p_conversation_id UUID,
+  p_content_type TEXT,
+  p_content_text TEXT,
+  p_media_url TEXT,
+  p_message_id TEXT,
+  p_created_at TIMESTAMPTZ,
+  p_reply_to_message_id UUID,
+  p_interactive_reply_id TEXT
+)
+RETURNS messages
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_row messages;
+BEGIN
+  INSERT INTO messages (
+    conversation_id, sender_type, content_type, content_text, media_url,
+    message_id, status, created_at, reply_to_message_id, interactive_reply_id
+  ) VALUES (
+    p_conversation_id, 'customer', p_content_type, p_content_text, p_media_url,
+    p_message_id, 'delivered', p_created_at, p_reply_to_message_id, p_interactive_reply_id
+  )
+  ON CONFLICT (message_id) WHERE message_id IS NOT NULL DO NOTHING
+  RETURNING * INTO v_row;
+
+  RETURN v_row;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION insert_inbound_message(UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, UUID, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION insert_inbound_message(UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, UUID, TEXT) FROM anon;
+REVOKE ALL ON FUNCTION insert_inbound_message(UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, UUID, TEXT) FROM authenticated;
+GRANT EXECUTE ON FUNCTION insert_inbound_message(UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, UUID, TEXT) TO service_role;
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  tenant_id UUID,
+  provider_event_id TEXT NOT NULL UNIQUE,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  processed_at TIMESTAMPTZ,
+  error TEXT
+);
+
+ALTER TABLE webhook_events ENABLE ROW LEVEL SECURITY;
+
