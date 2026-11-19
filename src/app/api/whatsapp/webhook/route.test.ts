@@ -6,11 +6,26 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const state = vi.hoisted(() => ({
   messageIdSeen: new Set<string>(),
   insertCount: 0,
+  // Mutable so the fake record_consent_event RPC (below) can flip it,
+  // and the STOP-keyword test can assert on the result.
+  contact: {
+    // recordOptIn/recordOptOut validate contactId with zod's strict
+    // UUID format (version + variant nibbles), so this can't be an
+    // arbitrary string the way the rest of this fake DB's ids are.
+    id: "11111111-1111-4111-8111-111111111111",
+    user_id: "user-1",
+    phone: "919876543210",
+    name: "Test Customer",
+    opt_in_status: "pending" as "pending" | "yes" | "no",
+  },
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
 const dispatchInboundToFlowsMock = vi.hoisted(() =>
   vi.fn(async () => ({ consumed: true, outcome: "mocked" })),
+);
+const engineSendTextMock = vi.hoisted(() =>
+  vi.fn(async () => ({ whatsapp_message_id: "wamid.CONFIRMATION" })),
 );
 
 vi.mock("@/lib/automations/engine", () => ({
@@ -19,6 +34,15 @@ vi.mock("@/lib/automations/engine", () => ({
 
 vi.mock("@/lib/flows/engine", () => ({
   dispatchInboundToFlows: dispatchInboundToFlowsMock,
+}));
+
+// The consent-keyword confirmation send (src/lib/contacts/consent-webhook.ts)
+// goes through engineSendText, which does its own contact/config lookups
+// and a real Meta API call — out of scope for these tests, which only
+// care about the consent-event side effect and the dispatch gate.
+vi.mock("@/lib/automations/meta-send", () => ({
+  engineSendText: engineSendTextMock,
+  engineSendTemplate: vi.fn(),
 }));
 
 // Real decrypt() expects the GCM `iv:ct:tag` format — irrelevant to this
@@ -78,17 +102,10 @@ const CONFIG_ROW = {
   waba_id: "waba-1",
 };
 
-const CONTACT_ROW = {
-  id: "contact-1",
-  user_id: "user-1",
-  phone: "919876543210",
-  name: "Test Customer",
-};
-
 const CONVERSATION_ROW = {
   id: "conversation-1",
   user_id: "user-1",
-  contact_id: "contact-1",
+  contact_id: "11111111-1111-4111-8111-111111111111",
   unread_count: 0,
 };
 
@@ -103,7 +120,9 @@ vi.mock("@supabase/supabase-js", () => ({
         case "whatsapp_config":
           return chainable({ data: CONFIG_ROW, error: null });
         case "contacts":
-          return chainable({ data: [CONTACT_ROW], error: null });
+          // Reflects the current (possibly consent-mutated) status —
+          // findOrCreateContact's existing-contact lookup reads this.
+          return chainable({ data: [state.contact], error: null });
         case "conversations":
           return chainable({ data: CONVERSATION_ROW, error: null });
         case "messages":
@@ -115,31 +134,45 @@ vi.mock("@supabase/supabase-js", () => ({
           return chainable({ error: null });
         case "broadcast_recipients":
           return chainable({ data: [], error: null });
+        case "consent_settings":
+          // No row → resolveConsentSettings falls back to the
+          // platform defaults.
+          return chainable({ data: null, error: null });
+        case "profiles":
+          // Only queried by resolveBusinessName when business_name is
+          // unset on whatsapp_config (true for CONFIG_ROW below).
+          return chainable({ data: { full_name: "Test Shop" }, error: null });
         default:
           throw new Error(`unexpected table in test: ${table}`);
       }
     },
     rpc(fn: string, args: Record<string, unknown>) {
-      if (fn !== "insert_inbound_message") {
-        throw new Error(`unexpected rpc in test: ${fn}`);
+      if (fn === "insert_inbound_message") {
+        const messageId = args.p_message_id as string;
+        if (state.messageIdSeen.has(messageId)) {
+          return Promise.resolve({ data: null, error: null });
+        }
+        state.messageIdSeen.add(messageId);
+        state.insertCount++;
+        return Promise.resolve({
+          data: { id: "new-message-id", message_id: messageId },
+          error: null,
+        });
       }
-      const messageId = args.p_message_id as string;
-      if (state.messageIdSeen.has(messageId)) {
-        return Promise.resolve({ data: null, error: null });
+      if (fn === "record_consent_event") {
+        const event = args.p_event as string;
+        state.contact.opt_in_status =
+          event === "opt_out" ? "no" : event === "opt_in" ? "yes" : "pending";
+        return Promise.resolve({ data: { ...state.contact }, error: null });
       }
-      state.messageIdSeen.add(messageId);
-      state.insertCount++;
-      return Promise.resolve({
-        data: { id: "new-message-id", message_id: messageId },
-        error: null,
-      });
+      throw new Error(`unexpected rpc in test: ${fn}`);
     },
   }),
 }));
 
 const { processWebhook } = await import("./route");
 
-function makeWebhookPayload(messageId: string) {
+function makeWebhookPayload(messageId: string, text = "Hi there") {
   return {
     entry: [
       {
@@ -162,7 +195,7 @@ function makeWebhookPayload(messageId: string) {
                   from: "919876543210",
                   timestamp: String(Math.floor(Date.now() / 1000)),
                   type: "text",
-                  text: { body: "Hi there" },
+                  text: { body: text },
                 },
               ],
             },
@@ -177,6 +210,7 @@ describe("processWebhook replay idempotency", () => {
   beforeEach(() => {
     state.messageIdSeen.clear();
     state.insertCount = 0;
+    state.contact.opt_in_status = "pending";
   });
 
   it("replaying the same webhook body never duplicates a message or triggers automations twice", async () => {
@@ -201,5 +235,67 @@ describe("processWebhook replay idempotency", () => {
     expect(state.insertCount).toBe(2);
     expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(2);
     expect(runAutomationsForTriggerMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("processWebhook — built-in STOP/START keyword handling", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.insertCount = 0;
+    state.contact.opt_in_status = "pending";
+  });
+
+  it("STOP opts the contact out, sends a confirmation, and never reaches automations/flows", async () => {
+    await processWebhook(makeWebhookPayload("wamid.STOP_1", "STOP"));
+
+    expect(state.contact.opt_in_status).toBe("no");
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contactId: "11111111-1111-4111-8111-111111111111",
+        text: expect.stringContaining("unsubscribed"),
+      }),
+    );
+    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+  });
+
+  it("நிறுத்து (Tamil STOP) opts out and replies in Tamil", async () => {
+    await processWebhook(makeWebhookPayload("wamid.STOP_TA_1", "நிறுத்து"));
+
+    expect(state.contact.opt_in_status).toBe("no");
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("நீக்கப்பட்டீர்கள்") }),
+    );
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+  });
+
+  it("START opts a contact back in and never reaches automations/flows", async () => {
+    state.contact.opt_in_status = "no";
+
+    await processWebhook(makeWebhookPayload("wamid.START_1", "START"));
+
+    expect(state.contact.opt_in_status).toBe("yes");
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+  });
+
+  it("a replayed STOP delivery is ignored before the consent check even runs", async () => {
+    const payload = makeWebhookPayload("wamid.STOP_REPLAY", "STOP");
+
+    await processWebhook(payload);
+    await processWebhook(payload);
+
+    expect(state.insertCount).toBe(1);
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a non-keyword message still dispatches automations normally", async () => {
+    await processWebhook(makeWebhookPayload("wamid.ORDINARY_1", "what are your store hours"));
+
+    expect(state.contact.opt_in_status).toBe("pending");
+    expect(engineSendTextMock).not.toHaveBeenCalled();
+    expect(runAutomationsForTriggerMock).toHaveBeenCalled();
   });
 });

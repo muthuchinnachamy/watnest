@@ -172,6 +172,30 @@ export interface WhatsAppConfig {
   verify_token?: string;
   status: 'connected' | 'disconnected';
   connected_at?: string;
+  /** Shown in built-in consent reply templates (e.g. "You're
+   *  unsubscribed from {shop} offers"). Falls back to the profile's
+   *  full_name, then a generic string, when unset — see
+   *  src/lib/contacts/consent-settings.ts. */
+  business_name?: string;
+}
+
+/** Per-user overrides for the built-in STOP/START keyword lists and
+ *  reply texts (Settings → Consent). Empty array / null column means
+ *  "use the platform default" — see DEFAULT_CONSENT_KEYWORDS in
+ *  src/lib/contacts/consent-keywords.ts and DEFAULT_CONSENT_REPLIES
+ *  in src/lib/contacts/consent-settings.ts. */
+export interface ConsentSettings {
+  id: string;
+  user_id: string;
+  tenant_id?: string;
+  opt_out_keywords: string[];
+  opt_in_keywords: string[];
+  opt_out_reply_en?: string;
+  opt_out_reply_ta?: string;
+  opt_in_reply_en?: string;
+  opt_in_reply_ta?: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface MessageTemplate {

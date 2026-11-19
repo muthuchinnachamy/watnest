@@ -6,6 +6,9 @@ import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { classifyConsentKeyword } from '@/lib/contacts/consent-keywords'
+import { resolveConsentSettings, resolveBusinessName } from '@/lib/contacts/consent-settings'
+import { handleConsentKeywordMessage } from '@/lib/contacts/consent-webhook'
 
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -228,7 +231,7 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
         await processMessage(
           message,
           contact,
-          config.user_id,
+          config,
           decryptedAccessToken
         )
       }
@@ -489,9 +492,10 @@ async function logWebhookEvent(
 async function processMessage(
   message: WhatsAppMessage,
   contact: { profile: { name: string }; wa_id: string },
-  userId: string,
+  config: { user_id: string; business_name?: string | null },
   accessToken: string
 ) {
+  const userId = config.user_id
   const senderPhone = normalizePhone(message.from)
   const contactName = contact.profile.name
 
@@ -600,7 +604,9 @@ async function processMessage(
     // and stop here. No conversation update, no flows/automations
     // dispatch below: all of that already ran on the first delivery,
     // and re-running it would double-count unread_count and re-fire
-    // triggers for content the customer only sent once.
+    // triggers for content the customer only sent once. Any future
+    // consent keyword handling (STOP/YES) belongs after this guard
+    // for the same reason.
     console.log('[webhook] duplicate inbound message ignored:', message.id)
     await logWebhookEvent(userId, message.id, null)
     return
@@ -627,6 +633,39 @@ async function processMessage(
   // so the broadcast's `replied_count` advances (via the aggregate
   // trigger installed in migration 003).
   await flagBroadcastReplyIfAny(userId, contactRecord.id)
+
+  // ============================================================
+  // Built-in consent keywords (STOP/START, English + Tamil).
+  //
+  // Checked after T2's duplicate-message guard and the bookkeeping
+  // above, but strictly BEFORE any flow or automation dispatch below
+  // — a STOP must work regardless of whether the account happens to
+  // have a matching keyword_match automation configured, and must
+  // never be interpreted as a flow-menu reply.
+  // ============================================================
+  if (contentText) {
+    const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
+    const consentClassification = classifyConsentKeyword(
+      contentText,
+      consentSettings.keywords
+    )
+
+    if (consentClassification) {
+      const businessName = await resolveBusinessName(supabaseAdmin(), config)
+      await handleConsentKeywordMessage({
+        db: supabaseAdmin(),
+        classification: consentClassification,
+        userId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        messageText: contentText,
+        businessName,
+        replies: consentSettings.replies,
+        rawMessageId: message.id,
+      })
+      return
+    }
+  }
 
   // ============================================================
   // Flow runner dispatch.

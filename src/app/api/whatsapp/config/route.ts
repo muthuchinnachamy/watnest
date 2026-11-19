@@ -121,7 +121,7 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json()
-    const { phone_number_id, waba_id, access_token, verify_token } = body
+    const { phone_number_id, waba_id, access_token, verify_token, business_name } = body
 
     if (!access_token || !phone_number_id) {
       return NextResponse.json(
@@ -179,6 +179,7 @@ export async function POST(request: Request) {
           waba_id: waba_id || null,
           access_token: encryptedAccessToken,
           verify_token: encryptedVerifyToken,
+          business_name: business_name?.trim() || null,
           status: 'connected',
           connected_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -201,6 +202,7 @@ export async function POST(request: Request) {
           waba_id: waba_id || null,
           access_token: encryptedAccessToken,
           verify_token: encryptedVerifyToken,
+          business_name: business_name?.trim() || null,
           status: 'connected',
           connected_at: new Date().toISOString(),
         })

@@ -1,0 +1,213 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/hooks/use-auth';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { Label } from '@/components/ui/label';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from '@/components/ui/card';
+import { Loader2, Save } from 'lucide-react';
+import { DEFAULT_CONSENT_KEYWORDS } from '@/lib/contacts/consent-keywords';
+import { DEFAULT_CONSENT_REPLIES } from '@/lib/contacts/consent-settings';
+
+function toLines(values: string[] | null | undefined): string {
+  return (values ?? []).join('\n');
+}
+
+function fromLines(text: string): string[] {
+  return text
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export function ConsentSettingsPanel() {
+  const supabase = createClient();
+  const { user, loading: authLoading } = useAuth();
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const [optOutKeywords, setOptOutKeywords] = useState('');
+  const [optInKeywords, setOptInKeywords] = useState('');
+  const [optOutReplyEn, setOptOutReplyEn] = useState('');
+  const [optOutReplyTa, setOptOutReplyTa] = useState('');
+  const [optInReplyEn, setOptInReplyEn] = useState('');
+  const [optInReplyTa, setOptInReplyTa] = useState('');
+
+  const fetchSettings = useCallback(
+    async (userId: string) => {
+      setLoading(true);
+      const { data } = await supabase
+        .from('consent_settings')
+        .select('*')
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      setOptOutKeywords(toLines(data?.opt_out_keywords));
+      setOptInKeywords(toLines(data?.opt_in_keywords));
+      setOptOutReplyEn(data?.opt_out_reply_en ?? '');
+      setOptOutReplyTa(data?.opt_out_reply_ta ?? '');
+      setOptInReplyEn(data?.opt_in_reply_en ?? '');
+      setOptInReplyTa(data?.opt_in_reply_ta ?? '');
+      setLoading(false);
+    },
+    [supabase]
+  );
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!user) {
+      // Terminal "no session" branch, not a cascading re-render — there's
+      // no user to fetch settings for, so this is the only state update
+      // this effect will ever make on this path.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLoading(false);
+      return;
+    }
+    fetchSettings(user.id);
+  }, [authLoading, user, fetchSettings]);
+
+  async function handleSave() {
+    if (!user) return;
+    setSaving(true);
+
+    const { error } = await supabase.from('consent_settings').upsert(
+      {
+        user_id: user.id,
+        opt_out_keywords: fromLines(optOutKeywords),
+        opt_in_keywords: fromLines(optInKeywords),
+        opt_out_reply_en: optOutReplyEn.trim() || null,
+        opt_out_reply_ta: optOutReplyTa.trim() || null,
+        opt_in_reply_en: optInReplyEn.trim() || null,
+        opt_in_reply_ta: optInReplyTa.trim() || null,
+      },
+      { onConflict: 'user_id' }
+    );
+
+    if (error) {
+      toast.error('Failed to save consent settings');
+    } else {
+      toast.success('Consent settings saved');
+    }
+    setSaving(false);
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="size-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
+        <CardHeader>
+          <CardTitle className="text-white">Opt-out keywords</CardTitle>
+          <CardDescription className="text-slate-400">
+            One per line. Matched against the whole message, not a substring —
+            &quot;STOP&quot; matches, &quot;don&apos;t stop sending&quot; doesn&apos;t. Leave
+            blank to use the built-in defaults shown below.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Textarea
+            value={optOutKeywords}
+            onChange={(e) => setOptOutKeywords(e.target.value)}
+            placeholder={DEFAULT_CONSENT_KEYWORDS.optOut.join('\n')}
+            className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[140px] font-mono text-sm"
+          />
+        </CardContent>
+      </Card>
+
+      <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
+        <CardHeader>
+          <CardTitle className="text-white">Opt-in keywords</CardTitle>
+          <CardDescription className="text-slate-400">
+            One per line. Leave blank to use the built-in defaults shown below.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Textarea
+            value={optInKeywords}
+            onChange={(e) => setOptInKeywords(e.target.value)}
+            placeholder={DEFAULT_CONSENT_KEYWORDS.optIn.join('\n')}
+            className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[110px] font-mono text-sm"
+          />
+        </CardContent>
+      </Card>
+
+      <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
+        <CardHeader>
+          <CardTitle className="text-white">Reply messages</CardTitle>
+          <CardDescription className="text-slate-400">
+            Sent automatically the instant a customer opts out or back in. Use{' '}
+            <code className="text-slate-300">{'{shop}'}</code> for your business name
+            (Settings → WhatsApp Config). Leave blank to use the defaults shown below.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Opt-out reply — English</Label>
+            <Textarea
+              value={optOutReplyEn}
+              onChange={(e) => setOptOutReplyEn(e.target.value)}
+              placeholder={DEFAULT_CONSENT_REPLIES.optOutReplyEn}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Opt-out reply — Tamil</Label>
+            <Textarea
+              value={optOutReplyTa}
+              onChange={(e) => setOptOutReplyTa(e.target.value)}
+              placeholder={DEFAULT_CONSENT_REPLIES.optOutReplyTa}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Opt-in reply — English</Label>
+            <Textarea
+              value={optInReplyEn}
+              onChange={(e) => setOptInReplyEn(e.target.value)}
+              placeholder={DEFAULT_CONSENT_REPLIES.optInReplyEn}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Opt-in reply — Tamil</Label>
+            <Textarea
+              value={optInReplyTa}
+              onChange={(e) => setOptInReplyTa(e.target.value)}
+              placeholder={DEFAULT_CONSENT_REPLIES.optInReplyTa}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Button
+        onClick={handleSave}
+        disabled={saving}
+        className="bg-primary hover:bg-primary/90 text-primary-foreground"
+      >
+        {saving ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : (
+          <Save className="size-4" />
+        )}
+        Save Consent Settings
+      </Button>
+    </div>
+  );
+}

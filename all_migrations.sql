@@ -1631,3 +1631,32 @@ CREATE TABLE IF NOT EXISTS webhook_events (
 
 ALTER TABLE webhook_events ENABLE ROW LEVEL SECURITY;
 
+-- ============================================================
+-- 015_consent_keywords.sql — Built-in STOP/START keyword settings
+-- ============================================================
+ALTER TABLE whatsapp_config
+  ADD COLUMN IF NOT EXISTS business_name TEXT;
+
+CREATE TABLE IF NOT EXISTS consent_settings (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  tenant_id UUID,
+  opt_out_keywords TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  opt_in_keywords TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  opt_out_reply_en TEXT,
+  opt_out_reply_ta TEXT,
+  opt_in_reply_en TEXT,
+  opt_in_reply_ta TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(user_id)
+);
+
+ALTER TABLE consent_settings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own consent settings" ON consent_settings;
+CREATE POLICY "Users manage own consent settings" ON consent_settings FOR ALL
+  USING (auth.uid() = user_id);
+
+DROP TRIGGER IF EXISTS set_updated_at ON consent_settings;
+CREATE TRIGGER set_updated_at BEFORE UPDATE ON consent_settings
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();

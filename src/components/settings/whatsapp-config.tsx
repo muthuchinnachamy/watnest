@@ -53,6 +53,7 @@ export function WhatsAppConfig() {
   const [accessToken, setAccessToken] = useState('');
   const [verifyToken, setVerifyToken] = useState('');
   const [tokenEdited, setTokenEdited] = useState(false);
+  const [businessName, setBusinessName] = useState('');
 
   const webhookUrl =
     typeof window !== 'undefined'
@@ -80,6 +81,7 @@ export function WhatsAppConfig() {
         setAccessToken(MASKED_TOKEN);
         setVerifyToken('');
         setTokenEdited(false);
+        setBusinessName(data.business_name || '');
       } else {
         setConfig(null);
         setPhoneNumberId('');
@@ -87,6 +89,7 @@ export function WhatsAppConfig() {
         setAccessToken('');
         setVerifyToken('');
         setTokenEdited(false);
+        setBusinessName('');
       }
 
       // Then verify health via the API (decrypts token + pings Meta)
@@ -151,6 +154,7 @@ export function WhatsAppConfig() {
         phone_number_id: phoneNumberId.trim(),
         waba_id: wabaId.trim() || null,
         verify_token: verifyToken.trim() || null,
+        business_name: businessName.trim() || null,
       };
 
       if (tokenEdited && accessToken !== MASKED_TOKEN && accessToken.trim()) {
@@ -340,6 +344,20 @@ export function WhatsAppConfig() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label className="text-slate-300">Business / Shop Name</Label>
+              <Input
+                placeholder="e.g. Priya Fashions"
+                value={businessName}
+                onChange={(e) => setBusinessName(e.target.value)}
+                className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
+              />
+              <p className="text-xs text-slate-500">
+                Shown as {'"{shop}"'} in the built-in STOP/START consent replies (Settings
+                → Consent). Falls back to your profile name if left blank.
+              </p>
+            </div>
+
             <div className="space-y-2">
               <Label className="text-slate-300">Phone Number ID</Label>
               <Input
