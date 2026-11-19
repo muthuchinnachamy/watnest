@@ -1565,16 +1565,56 @@ GRANT EXECUTE ON FUNCTION record_consent_event(UUID, TEXT, TEXT, TEXT, TEXT) TO 
 -- ============================================================
 -- 014_message_dedup.sql — Idempotent inbound message inserts
 -- ============================================================
-WITH ranked AS (
-  SELECT id,
+DROP TABLE IF EXISTS _msg_dedup_map;
+CREATE TEMP TABLE _msg_dedup_map AS
+SELECT d.id AS dup_id, k.id AS keep_id
+FROM (
+  SELECT id, message_id,
          ROW_NUMBER() OVER (
            PARTITION BY message_id ORDER BY created_at ASC, id ASC
          ) AS rn
   FROM messages
   WHERE message_id IS NOT NULL
-)
+) d
+JOIN (
+  SELECT id, message_id,
+         ROW_NUMBER() OVER (
+           PARTITION BY message_id ORDER BY created_at ASC, id ASC
+         ) AS rn
+  FROM messages
+  WHERE message_id IS NOT NULL
+) k ON k.message_id = d.message_id AND k.rn = 1
+WHERE d.rn > 1;
+
+UPDATE messages m
+SET reply_to_message_id = map.keep_id
+FROM _msg_dedup_map map
+WHERE m.reply_to_message_id = map.dup_id;
+
+DELETE FROM message_reactions mr
+USING _msg_dedup_map map
+WHERE mr.message_id = map.dup_id
+  AND EXISTS (
+    SELECT 1 FROM message_reactions mr2
+    WHERE mr2.message_id = map.keep_id
+      AND mr2.actor_type = mr.actor_type
+      AND mr2.actor_id IS NOT DISTINCT FROM mr.actor_id
+  );
+
+UPDATE message_reactions mr
+SET message_id = map.keep_id
+FROM _msg_dedup_map map
+WHERE mr.message_id = map.dup_id;
+
+UPDATE flow_runs fr
+SET last_prompt_message_id = map.keep_id
+FROM _msg_dedup_map map
+WHERE fr.last_prompt_message_id = map.dup_id;
+
 DELETE FROM messages
-WHERE id IN (SELECT id FROM ranked WHERE rn > 1);
+WHERE id IN (SELECT dup_id FROM _msg_dedup_map);
+
+DROP TABLE _msg_dedup_map;
 
 DROP INDEX IF EXISTS idx_messages_message_id;
 
