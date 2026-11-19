@@ -36,6 +36,9 @@ const recordOptInSchema = z.object({
   source: z.enum(CONSENT_SOURCES),
   consentText: z.string().trim().min(1).max(2000).optional(),
   rawMessageId,
+  /** Placement within `source` — e.g. which QR standee (counter/bill/
+   *  poster/...) for source='qr'. See migration 016. */
+  channel: z.string().trim().min(1).max(100).optional(),
 })
 
 const recordOptOutSchema = z.object({
@@ -48,8 +51,9 @@ export type RecordOptInInput = z.input<typeof recordOptInSchema>
 export type RecordOptOutInput = z.input<typeof recordOptOutSchema>
 
 /**
- * Calls the `record_consent_event` Postgres function (migration 013),
- * which updates `contacts.opt_in_status` and appends a row to
+ * Calls the `record_consent_event` Postgres function (migration 013,
+ * extended with `channel` in 016), which updates `contacts.opt_in_status`
+ * and appends a row to
  * `contact_consent_events` atomically. Works with any Supabase client —
  * an authenticated browser/server client is scoped to the caller's own
  * contacts by RLS; a service-role client (the webhook's STOP/START
@@ -59,7 +63,13 @@ export type RecordOptOutInput = z.input<typeof recordOptOutSchema>
 async function callRecordConsentEvent(
   supabase: SupabaseClient,
   event: 'opt_in' | 'opt_out',
-  args: { contactId: string; source?: string; consentText?: string; rawMessageId?: string },
+  args: {
+    contactId: string
+    source?: string
+    consentText?: string
+    rawMessageId?: string
+    channel?: string
+  },
 ): Promise<Contact> {
   const { data, error } = await supabase.rpc('record_consent_event', {
     p_contact_id: args.contactId,
@@ -67,6 +77,7 @@ async function callRecordConsentEvent(
     p_source: args.source ?? null,
     p_consent_text: args.consentText ?? null,
     p_raw_message_id: args.rawMessageId ?? null,
+    p_channel: args.channel ?? null,
   })
 
   if (error) throw new Error(error.message)

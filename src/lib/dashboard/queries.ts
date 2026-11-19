@@ -11,6 +11,7 @@ import type {
   ActivityItem,
   ConversationsSeriesPoint,
   MetricsBundle,
+  OptInMetrics,
   PipelineDonutData,
   PipelineStageSlice,
   ResponseTimeBucket,
@@ -96,6 +97,46 @@ export async function loadMetrics(db: DB): Promise<MetricsBundle> {
       current: messagesToday.count ?? 0,
       previous: messagesYesterday.count ?? 0,
     },
+  }
+}
+
+// --- 1b. Opt-in breakdown (T4) ------------------------------------------
+
+export async function loadOptInMetrics(db: DB): Promise<OptInMetrics> {
+  const { data, error } = await db
+    .from('contacts')
+    .select('opt_in_at, opt_in_source, opt_in_channel')
+    .eq('opt_in_status', 'yes')
+  if (error) throw error
+
+  const rows = (data ?? []) as {
+    opt_in_at: string | null
+    opt_in_source: string | null
+    opt_in_channel: string | null
+  }[]
+
+  const weekAgo = daysAgoStart(6)
+  const bySource: Record<string, number> = {}
+  const byChannel: Record<string, number> = {}
+  let newThisWeek = 0
+
+  for (const row of rows) {
+    if (row.opt_in_source) {
+      bySource[row.opt_in_source] = (bySource[row.opt_in_source] ?? 0) + 1
+    }
+    if (row.opt_in_channel) {
+      byChannel[row.opt_in_channel] = (byChannel[row.opt_in_channel] ?? 0) + 1
+    }
+    if (row.opt_in_at && new Date(row.opt_in_at) >= weekAgo) {
+      newThisWeek += 1
+    }
+  }
+
+  return {
+    totalOptedIn: rows.length,
+    newThisWeek,
+    bySource,
+    byChannel,
   }
 }
 

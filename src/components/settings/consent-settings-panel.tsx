@@ -16,7 +16,7 @@ import {
 } from '@/components/ui/card';
 import { Loader2, Save } from 'lucide-react';
 import { DEFAULT_CONSENT_KEYWORDS } from '@/lib/contacts/consent-keywords';
-import { DEFAULT_CONSENT_REPLIES } from '@/lib/contacts/consent-settings';
+import { DEFAULT_CONSENT_REPLIES, DEFAULT_QR_REPLIES } from '@/lib/contacts/consent-settings';
 
 function toLines(values: string[] | null | undefined): string {
   return (values ?? []).join('\n');
@@ -42,6 +42,10 @@ export function ConsentSettingsPanel() {
   const [optOutReplyTa, setOptOutReplyTa] = useState('');
   const [optInReplyEn, setOptInReplyEn] = useState('');
   const [optInReplyTa, setOptInReplyTa] = useState('');
+  const [qrWelcomeEn, setQrWelcomeEn] = useState('');
+  const [qrWelcomeTa, setQrWelcomeTa] = useState('');
+  const [qrAlreadySubscribedEn, setQrAlreadySubscribedEn] = useState('');
+  const [qrAlreadySubscribedTa, setQrAlreadySubscribedTa] = useState('');
 
   const fetchSettings = useCallback(
     async (userId: string) => {
@@ -58,6 +62,10 @@ export function ConsentSettingsPanel() {
       setOptOutReplyTa(data?.opt_out_reply_ta ?? '');
       setOptInReplyEn(data?.opt_in_reply_en ?? '');
       setOptInReplyTa(data?.opt_in_reply_ta ?? '');
+      setQrWelcomeEn(data?.qr_welcome_en ?? '');
+      setQrWelcomeTa(data?.qr_welcome_ta ?? '');
+      setQrAlreadySubscribedEn(data?.qr_already_subscribed_en ?? '');
+      setQrAlreadySubscribedTa(data?.qr_already_subscribed_ta ?? '');
       setLoading(false);
     },
     [supabase]
@@ -89,6 +97,10 @@ export function ConsentSettingsPanel() {
         opt_out_reply_ta: optOutReplyTa.trim() || null,
         opt_in_reply_en: optInReplyEn.trim() || null,
         opt_in_reply_ta: optInReplyTa.trim() || null,
+        qr_welcome_en: qrWelcomeEn.trim() || null,
+        qr_welcome_ta: qrWelcomeTa.trim() || null,
+        qr_already_subscribed_en: qrAlreadySubscribedEn.trim() || null,
+        qr_already_subscribed_ta: qrAlreadySubscribedTa.trim() || null,
       },
       { onConflict: 'user_id' }
     );
@@ -190,6 +202,56 @@ export function ConsentSettingsPanel() {
               value={optInReplyTa}
               onChange={(e) => setOptInReplyTa(e.target.value)}
               placeholder={DEFAULT_CONSENT_REPLIES.optInReplyTa}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
+        <CardHeader>
+          <CardTitle className="text-white">QR opt-in replies</CardTitle>
+          <CardDescription className="text-slate-400">
+            Sent when a customer scans the opt-in QR standee (Settings → Opt-in QR). Use{' '}
+            <code className="text-slate-300">{'{shop}'}</code> and{' '}
+            <code className="text-slate-300">{'{code}'}</code> in the welcome reply. Leave
+            blank to use the defaults shown below.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Welcome reply — English</Label>
+            <Textarea
+              value={qrWelcomeEn}
+              onChange={(e) => setQrWelcomeEn(e.target.value)}
+              placeholder={DEFAULT_QR_REPLIES.qrWelcomeEn}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Welcome reply — Tamil</Label>
+            <Textarea
+              value={qrWelcomeTa}
+              onChange={(e) => setQrWelcomeTa(e.target.value)}
+              placeholder={DEFAULT_QR_REPLIES.qrWelcomeTa}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Already-subscribed reply — English</Label>
+            <Textarea
+              value={qrAlreadySubscribedEn}
+              onChange={(e) => setQrAlreadySubscribedEn(e.target.value)}
+              placeholder={DEFAULT_QR_REPLIES.qrAlreadySubscribedEn}
+              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Already-subscribed reply — Tamil</Label>
+            <Textarea
+              value={qrAlreadySubscribedTa}
+              onChange={(e) => setQrAlreadySubscribedTa(e.target.value)}
+              placeholder={DEFAULT_QR_REPLIES.qrAlreadySubscribedTa}
               className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
             />
           </div>

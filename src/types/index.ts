@@ -42,6 +42,10 @@ export interface Contact {
   opt_in_at?: string;
   opt_out_at?: string;
   opt_in_source?: OptInSource;
+  /** Placement within opt_in_source — e.g. which QR standee
+   *  (counter/bill/poster/instagram/custom) for source='qr'. See
+   *  migration 016. */
+  opt_in_channel?: string;
   consent_text?: string;
   tenant_id?: string;
   created_at: string;
@@ -57,6 +61,7 @@ export interface ContactConsentEvent {
   contact_id: string | null;
   event: ConsentEventType;
   source?: string;
+  channel?: string;
   consent_text?: string;
   raw_message_id?: string;
   created_at: string;
@@ -194,6 +199,13 @@ export interface ConsentSettings {
   opt_out_reply_ta?: string;
   opt_in_reply_en?: string;
   opt_in_reply_ta?: string;
+  /** QR standee opt-in flow (T4) — see migration 016. */
+  qr_welcome_en?: string;
+  qr_welcome_ta?: string;
+  qr_already_subscribed_en?: string;
+  qr_already_subscribed_ta?: string;
+  standee_headline_en?: string;
+  standee_headline_ta?: string;
   created_at: string;
   updated_at: string;
 }

@@ -9,6 +9,8 @@ import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { classifyConsentKeyword } from '@/lib/contacts/consent-keywords'
 import { resolveConsentSettings, resolveBusinessName } from '@/lib/contacts/consent-settings'
 import { handleConsentKeywordMessage } from '@/lib/contacts/consent-webhook'
+import { matchQrOptIn } from '@/lib/contacts/qr-optin'
+import { handleQrOptInMessage } from '@/lib/contacts/qr-optin-webhook'
 
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -635,13 +637,21 @@ async function processMessage(
   await flagBroadcastReplyIfAny(userId, contactRecord.id)
 
   // ============================================================
-  // Built-in consent keywords (STOP/START, English + Tamil).
+  // Built-in consent keywords (STOP/START, English + Tamil) + QR
+  // standee opt-in ("OFFERS #<source>", T4).
   //
   // Checked after T2's duplicate-message guard and the bookkeeping
   // above, but strictly BEFORE any flow or automation dispatch below
   // — a STOP must work regardless of whether the account happens to
   // have a matching keyword_match automation configured, and must
   // never be interpreted as a flow-menu reply.
+  //
+  // Order: STOP keeps priority (checked and handled first, per spec),
+  // then the QR pattern, then T3's plain opt-in fallthrough. A single
+  // message can't match more than one of these three — "OFFERS
+  // #counter" isn't a STOP keyword and bare "OFFERS" never matches
+  // the QR regex — so this ordering is belt-and-suspenders rather
+  // than load-bearing, but it's what's asked for and it's free.
   // ============================================================
   if (contentText) {
     const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
@@ -650,11 +660,45 @@ async function processMessage(
       consentSettings.keywords
     )
 
-    if (consentClassification) {
+    if (consentClassification === 'opt_out') {
       const businessName = await resolveBusinessName(supabaseAdmin(), config)
       await handleConsentKeywordMessage({
         db: supabaseAdmin(),
-        classification: consentClassification,
+        classification: 'opt_out',
+        userId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        messageText: contentText,
+        businessName,
+        replies: consentSettings.replies,
+        rawMessageId: message.id,
+      })
+      return
+    }
+
+    const qrMatch = matchQrOptIn(contentText)
+    if (qrMatch) {
+      const businessName = await resolveBusinessName(supabaseAdmin(), config)
+      await handleQrOptInMessage({
+        db: supabaseAdmin(),
+        userId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        currentOptInStatus: contactRecord.opt_in_status,
+        source: qrMatch.source,
+        messageText: contentText,
+        businessName,
+        qrReplies: consentSettings.qrReplies,
+        rawMessageId: message.id,
+      })
+      return
+    }
+
+    if (consentClassification === 'opt_in') {
+      const businessName = await resolveBusinessName(supabaseAdmin(), config)
+      await handleConsentKeywordMessage({
+        db: supabaseAdmin(),
+        classification: 'opt_in',
         userId,
         contactId: contactRecord.id,
         conversationId: conversation.id,

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck } from 'lucide-react';
+import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
@@ -11,6 +11,7 @@ import { PasswordForm } from '@/components/settings/password-form';
 import { SessionsCard } from '@/components/settings/sessions-card';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { ConsentSettingsPanel } from '@/components/settings/consent-settings-panel';
+import { QrOptInPanel } from '@/components/settings/qr-optin-panel';
 
 const TAB_VALUES = [
   'profile',
@@ -18,6 +19,7 @@ const TAB_VALUES = [
   'templates',
   'tags',
   'consent',
+  'qr-optin',
   'appearance',
 ] as const;
 type TabValue = (typeof TAB_VALUES)[number];
@@ -91,6 +93,13 @@ export default function SettingsPage() {
             Consent
           </TabsTrigger>
           <TabsTrigger
+            value="qr-optin"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <QrCode className="size-4" />
+            Opt-in QR
+          </TabsTrigger>
+          <TabsTrigger
             value="appearance"
             className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
           >
@@ -119,6 +128,10 @@ export default function SettingsPage() {
 
         <TabsContent value="consent">
           <ConsentSettingsPanel />
+        </TabsContent>
+
+        <TabsContent value="qr-optin">
+          <QrOptInPanel />
         </TabsContent>
 
         <TabsContent value="appearance">

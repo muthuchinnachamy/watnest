@@ -13,6 +13,7 @@ import {
   loadActivity,
   loadConversationsSeries,
   loadMetrics,
+  loadOptInMetrics,
   loadPipelineDonut,
   loadResponseTime,
 } from '@/lib/dashboard/queries'
@@ -20,6 +21,7 @@ import type {
   ActivityItem,
   ConversationsSeriesPoint,
   MetricsBundle,
+  OptInMetrics,
   PipelineDonutData,
   ResponseTimeSummary,
 } from '@/lib/dashboard/types'
@@ -29,6 +31,7 @@ import { SkeletonCard } from '@/components/dashboard/skeleton'
 import { QuickActions } from '@/components/dashboard/quick-actions'
 import { ConversationsChart } from '@/components/dashboard/conversations-chart'
 import { PipelineDonut } from '@/components/dashboard/pipeline-donut'
+import { OptInBreakdownCard } from '@/components/dashboard/optin-breakdown-card'
 import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
 
@@ -51,6 +54,9 @@ export default function DashboardPage() {
 
   const [pipeline, setPipeline] = useState<PipelineDonutData | null>(null)
   const [pipelineLoading, setPipelineLoading] = useState(true)
+
+  const [optIns, setOptIns] = useState<OptInMetrics | null>(null)
+  const [optInsLoading, setOptInsLoading] = useState(true)
 
   const [responseTime, setResponseTime] = useState<ResponseTimeSummary | null>(null)
   const [responseTimeLoading, setResponseTimeLoading] = useState(true)
@@ -78,6 +84,11 @@ export default function DashboardPage() {
       .then((p) => setPipeline(p))
       .catch((err) => console.error('[dashboard] pipeline failed:', err))
       .finally(() => setPipelineLoading(false))
+
+    void loadOptInMetrics(db)
+      .then((o) => setOptIns(o))
+      .catch((err) => console.error('[dashboard] opt-ins failed:', err))
+      .finally(() => setOptInsLoading(false))
 
     void loadResponseTime(db)
       .then((r) => setResponseTime(r))
@@ -199,6 +210,9 @@ export default function DashboardPage() {
           <PipelineDonut data={pipeline} loading={pipelineLoading} />
         </div>
       </div>
+
+      {/* Opt-ins */}
+      <OptInBreakdownCard data={optIns} loading={optInsLoading} />
 
       {/* Response time */}
       <ResponseTimeChart data={responseTime} loading={responseTimeLoading} />

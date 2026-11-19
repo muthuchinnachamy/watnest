@@ -51,6 +51,7 @@ describe("recordOptIn", () => {
       p_source: "manual",
       p_consent_text: "Agreed in-store to receive offers on WhatsApp",
       p_raw_message_id: null,
+      p_channel: null,
     });
   });
 
@@ -68,6 +69,23 @@ describe("recordOptIn", () => {
     expect(rpc).toHaveBeenCalledWith(
       "record_consent_event",
       expect.objectContaining({ p_raw_message_id: "wamid.ABC123" }),
+    );
+  });
+
+  it("passes channel through for QR standee opt-ins (T4)", async () => {
+    const rpc = vi.fn(async () => ({ data: fakeContact, error: null }));
+    const client = fakeClient(rpc);
+
+    await recordOptIn(client, {
+      contactId: CONTACT_ID,
+      source: "qr",
+      channel: "counter",
+      consentText: "OFFERS #counter",
+    });
+
+    expect(rpc).toHaveBeenCalledWith(
+      "record_consent_event",
+      expect.objectContaining({ p_source: "qr", p_channel: "counter" }),
     );
   });
 
@@ -146,6 +164,7 @@ describe("recordOptOut", () => {
       p_source: null,
       p_consent_text: null,
       p_raw_message_id: "wamid.STOP1",
+      p_channel: null,
     });
   });
 

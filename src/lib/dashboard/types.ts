@@ -48,6 +48,13 @@ export interface ResponseTimeSummary {
   lastWeekAvg: number | null
 }
 
+export interface OptInMetrics {
+  totalOptedIn: number
+  newThisWeek: number
+  bySource: Record<string, number>
+  byChannel: Record<string, number>
+}
+
 export type ActivityKind =
   | 'message'
   | 'deal'

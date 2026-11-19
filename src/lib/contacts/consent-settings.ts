@@ -22,9 +22,31 @@ export const DEFAULT_CONSENT_REPLIES: ConsentReplyTexts = {
   optInReplyTa: 'நன்றி! {shop} சலுகைகளுக்கு குழுசேர்ந்துள்ளீர்கள்.',
 }
 
+export interface QrReplyTexts {
+  qrWelcomeEn: string
+  qrWelcomeTa: string
+  qrAlreadySubscribedEn: string
+  qrAlreadySubscribedTa: string
+}
+
+/**
+ * Platform defaults for the QR standee opt-in flow (T4). `{shop}` and
+ * `{code}` are substituted the same way `{shop}` is in
+ * DEFAULT_CONSENT_REPLIES — see src/lib/contacts/qr-optin.ts.
+ */
+export const DEFAULT_QR_REPLIES: QrReplyTexts = {
+  qrWelcomeEn:
+    'Thanks for joining {shop} offers! 🎉 Your ₹50 off code: WELCOME-{code}. Show this at the counter. Reply STOP anytime.',
+  qrWelcomeTa:
+    '{shop} சலுகைகளில் இணைந்ததற்கு நன்றி! 🎉 உங்கள் ₹50 தள்ளுபடி குறியீடு: WELCOME-{code}. கவுண்டரில் இதைக் காண்பிக்கவும். எப்போது வேண்டுமானாலும் STOP எனப் பதிலளிக்கவும்.',
+  qrAlreadySubscribedEn: "You're already subscribed ✅",
+  qrAlreadySubscribedTa: 'நீங்கள் ஏற்கெனவே குழுசேர்ந்துள்ளீர்கள் ✅',
+}
+
 export interface ResolvedConsentSettings {
   keywords: ConsentKeywordConfig
   replies: ConsentReplyTexts
+  qrReplies: QrReplyTexts
 }
 
 interface ConsentSettingsRow {
@@ -34,6 +56,10 @@ interface ConsentSettingsRow {
   opt_out_reply_ta: string | null
   opt_in_reply_en: string | null
   opt_in_reply_ta: string | null
+  qr_welcome_en: string | null
+  qr_welcome_ta: string | null
+  qr_already_subscribed_en: string | null
+  qr_already_subscribed_ta: string | null
 }
 
 /**
@@ -51,7 +77,7 @@ export async function resolveConsentSettings(
   const { data } = await db
     .from('consent_settings')
     .select(
-      'opt_out_keywords, opt_in_keywords, opt_out_reply_en, opt_out_reply_ta, opt_in_reply_en, opt_in_reply_ta',
+      'opt_out_keywords, opt_in_keywords, opt_out_reply_en, opt_out_reply_ta, opt_in_reply_en, opt_in_reply_ta, qr_welcome_en, qr_welcome_ta, qr_already_subscribed_en, qr_already_subscribed_ta',
     )
     .eq('user_id', userId)
     .maybeSingle()
@@ -68,6 +94,14 @@ export async function resolveConsentSettings(
       optOutReplyTa: row?.opt_out_reply_ta || DEFAULT_CONSENT_REPLIES.optOutReplyTa,
       optInReplyEn: row?.opt_in_reply_en || DEFAULT_CONSENT_REPLIES.optInReplyEn,
       optInReplyTa: row?.opt_in_reply_ta || DEFAULT_CONSENT_REPLIES.optInReplyTa,
+    },
+    qrReplies: {
+      qrWelcomeEn: row?.qr_welcome_en || DEFAULT_QR_REPLIES.qrWelcomeEn,
+      qrWelcomeTa: row?.qr_welcome_ta || DEFAULT_QR_REPLIES.qrWelcomeTa,
+      qrAlreadySubscribedEn:
+        row?.qr_already_subscribed_en || DEFAULT_QR_REPLIES.qrAlreadySubscribedEn,
+      qrAlreadySubscribedTa:
+        row?.qr_already_subscribed_ta || DEFAULT_QR_REPLIES.qrAlreadySubscribedTa,
     },
   }
 }

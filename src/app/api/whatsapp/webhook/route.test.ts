@@ -17,7 +17,12 @@ const state = vi.hoisted(() => ({
     phone: "919876543210",
     name: "Test Customer",
     opt_in_status: "pending" as "pending" | "yes" | "no",
+    opt_in_source: null as string | null,
+    opt_in_channel: null as string | null,
   },
+  // Tracks whether findOrCreateTag's insert path has run for this test
+  // — the fake "tags" table below has no real rows, just this flag.
+  tagCreated: false,
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
@@ -142,6 +147,40 @@ vi.mock("@supabase/supabase-js", () => ({
           // Only queried by resolveBusinessName when business_name is
           // unset on whatsapp_config (true for CONFIG_ROW below).
           return chainable({ data: { full_name: "Test Shop" }, error: null });
+        case "tags": {
+          // findOrCreateTag: a lookup (.select().eq().eq().maybeSingle())
+          // finds nothing, then an .insert().select().single() "creates"
+          // one — tracked via state.tagCreated rather than real rows,
+          // since this fake table never actually stores anything.
+          let didInsert = false;
+          const tagObj: Chainable = {
+            select: () => tagObj,
+            eq: () => tagObj,
+            in: () => tagObj,
+            order: () => tagObj,
+            limit: () => tagObj,
+            single: () => tagObj,
+            maybeSingle: () => tagObj,
+            update: () => tagObj,
+            insert: () => {
+              didInsert = true;
+              return tagObj;
+            },
+            upsert: () => tagObj,
+            then: (resolve, reject) =>
+              Promise.resolve(
+                didInsert
+                  ? (() => {
+                      state.tagCreated = true;
+                      return { data: { id: "tag-optin-1" }, error: null };
+                    })()
+                  : { data: null, error: null },
+              ).then(resolve, reject),
+          };
+          return tagObj;
+        }
+        case "contact_tags":
+          return chainable({ error: null });
         default:
           throw new Error(`unexpected table in test: ${table}`);
       }
@@ -163,6 +202,8 @@ vi.mock("@supabase/supabase-js", () => ({
         const event = args.p_event as string;
         state.contact.opt_in_status =
           event === "opt_out" ? "no" : event === "opt_in" ? "yes" : "pending";
+        if (args.p_source) state.contact.opt_in_source = args.p_source as string;
+        if (args.p_channel) state.contact.opt_in_channel = args.p_channel as string;
         return Promise.resolve({ data: { ...state.contact }, error: null });
       }
       throw new Error(`unexpected rpc in test: ${fn}`);
@@ -297,5 +338,73 @@ describe("processWebhook — built-in STOP/START keyword handling", () => {
     expect(state.contact.opt_in_status).toBe("pending");
     expect(engineSendTextMock).not.toHaveBeenCalled();
     expect(runAutomationsForTriggerMock).toHaveBeenCalled();
+  });
+});
+
+describe("processWebhook — QR standee opt-in (T4)", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.insertCount = 0;
+    state.tagCreated = false;
+    state.contact.opt_in_status = "pending";
+    state.contact.opt_in_source = null;
+    state.contact.opt_in_channel = null;
+  });
+
+  it("a new contact sending OFFERS #counter opts in with source=qr, channel=counter, gets tagged, and is welcomed", async () => {
+    await processWebhook(makeWebhookPayload("wamid.QR_1", "OFFERS #counter"));
+
+    expect(state.contact.opt_in_status).toBe("yes");
+    expect(state.contact.opt_in_source).toBe("qr");
+    expect(state.contact.opt_in_channel).toBe("counter");
+    expect(state.tagCreated).toBe(true);
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contactId: "11111111-1111-4111-8111-111111111111",
+        text: expect.stringContaining("WELCOME-"),
+      }),
+    );
+    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+  });
+
+  it("an already-subscribed contact scanning the QR gets only the already-subscribed reply", async () => {
+    state.contact.opt_in_status = "yes";
+    state.contact.opt_in_source = "manual";
+
+    await processWebhook(makeWebhookPayload("wamid.QR_ALREADY_1", "OFFERS #poster"));
+
+    // Unchanged — no recordOptIn/channel update, no tag, on this path.
+    expect(state.contact.opt_in_source).toBe("manual");
+    expect(state.contact.opt_in_channel).toBeNull();
+    expect(state.tagCreated).toBe(false);
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("already subscribed") }),
+    );
+  });
+
+  it("OFFERS #counter uses the QR path (source=qr) while bare OFFERS uses the keyword path (source=keyword, no channel)", async () => {
+    await processWebhook(makeWebhookPayload("wamid.QR_VS_KEYWORD_1", "OFFERS #counter"));
+    expect(state.contact.opt_in_source).toBe("qr");
+    expect(state.contact.opt_in_channel).toBe("counter");
+
+    state.contact.opt_in_status = "pending";
+    state.contact.opt_in_source = null;
+    state.contact.opt_in_channel = null;
+
+    await processWebhook(makeWebhookPayload("wamid.QR_VS_KEYWORD_2", "OFFERS"));
+    expect(state.contact.opt_in_status).toBe("yes");
+    expect(state.contact.opt_in_source).toBe("keyword");
+    expect(state.contact.opt_in_channel).toBeNull();
+  });
+
+  it("STOP still wins — the QR matcher is never reached for a STOP message", async () => {
+    await processWebhook(makeWebhookPayload("wamid.QR_STOP_1", "STOP"));
+
+    expect(state.contact.opt_in_status).toBe("no");
+    expect(state.contact.opt_in_channel).toBeNull();
+    expect(state.tagCreated).toBe(false);
   });
 });
