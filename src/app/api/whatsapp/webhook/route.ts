@@ -15,7 +15,7 @@ import { matchQrOptIn } from '@/lib/contacts/qr-optin'
 import { handleQrOptInMessage } from '@/lib/contacts/qr-optin-webhook'
 import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
 import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
-import { handleGreetingMessage } from '@/lib/contacts/demo-greeting-webhook'
+import { handleGreetingMessage, recordDemoProspect } from '@/lib/contacts/demo-greeting-webhook'
 
 const DEMO_VIDEO_PATH = join(process.cwd(), 'public', 'demo', 'watnest-demo.mp4')
 const DEMO_VIDEO_STORAGE_PATH = 'demo/watnest-demo.mp4'
@@ -765,6 +765,11 @@ async function processMessage(
     // welcome-code reply. Every other QR source (#counter, #bill,
     // ...) keeps going through handleQrOptInMessage unchanged below.
     if (qrMatch?.source === 'demo') {
+      // No coupon for this source — tag + consent record it as a
+      // keyword-sourced demo lead (distinct from a genuine QR
+      // shop-discount opt-in, which uses source='qr' below), then run
+      // the normal greeting/demo-video sequence.
+      await recordDemoProspect(supabaseAdmin(), userId, contactRecord.id, contentText, message.id)
       const greetingResult = await handleGreetingMessage({
         db: supabaseAdmin(),
         userId,
@@ -790,6 +795,7 @@ async function processMessage(
         messageText: contentText,
         businessName,
         qrReplies: consentSettings.qrReplies,
+        couponAmount: consentSettings.couponAmount,
         rawMessageId: message.id,
       })
       return

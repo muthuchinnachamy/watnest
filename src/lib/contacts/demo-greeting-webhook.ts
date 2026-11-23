@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { engineSendText, engineSendVideo } from '@/lib/automations/meta-send'
+import { recordOptIn } from './consent'
 import {
   matchesGreetingTrigger,
   isYesReply,
@@ -94,6 +95,39 @@ async function findOrCreateTag(db: SupabaseClient, userId: string, name: string)
     throw new Error(`findOrCreateTag: failed to create tag "${name}": ${error?.message}`)
   }
   return created.id as string
+}
+
+const DEMO_PROSPECT_TAG = 'demo_prospect'
+
+/**
+ * Side effect for "OFFERS #demo" (webhook/route.ts) — tags the
+ * contact and records consent with source='keyword' (not 'qr': this
+ * is the demo flow's own lead-capture, distinct from a genuine QR
+ * shop-discount opt-in). No coupon is created for this source.
+ */
+export async function recordDemoProspect(
+  db: SupabaseClient,
+  userId: string,
+  contactId: string,
+  messageText: string,
+  rawMessageId?: string,
+): Promise<void> {
+  try {
+    await recordOptIn(db, { contactId, source: 'keyword', consentText: messageText, rawMessageId })
+  } catch (err) {
+    console.error('[greeting] demo_prospect consent recording failed:', err instanceof Error ? err.message : err)
+  }
+  try {
+    const tagId = await findOrCreateTag(db, userId, DEMO_PROSPECT_TAG)
+    await db
+      .from('contact_tags')
+      .upsert(
+        { contact_id: contactId, tag_id: tagId },
+        { onConflict: 'contact_id,tag_id', ignoreDuplicates: true },
+      )
+  } catch (err) {
+    console.error('[greeting] demo_prospect tagging failed:', err instanceof Error ? err.message : err)
+  }
 }
 
 export interface GreetingContact {

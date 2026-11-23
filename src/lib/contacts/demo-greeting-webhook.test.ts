@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { handleGreetingMessage, resolveDemoVideoRef } from './demo-greeting-webhook'
-import { YES_REPLY_TEXT, REPEAT_GREETING_TEXT, DEMO_VIDEO_CAPTION } from './demo-greeting'
+
+const recordOptInMock = vi.fn().mockResolvedValue({})
+vi.mock('./consent', () => ({ recordOptIn: recordOptInMock }))
+
+const { handleGreetingMessage, resolveDemoVideoRef, recordDemoProspect } = await import('./demo-greeting-webhook')
+const { YES_REPLY_TEXT, REPEAT_GREETING_TEXT, DEMO_VIDEO_CAPTION } = await import('./demo-greeting')
 
 // Minimal chainable fake — only the exact (table, method) combinations
 // this module actually calls. Anything unexpected throws immediately
@@ -290,5 +294,29 @@ describe('resolveDemoVideoRef', () => {
 
     expect(uploadFromDisk).toHaveBeenCalledTimes(1)
     expect(ref).toEqual({ id: 'forced-new-id' })
+  })
+})
+
+describe('recordDemoProspect', () => {
+  it('records consent with source=keyword (not qr) and tags demo_prospect, with no coupon side effect', async () => {
+    const db = makeFakeDb()
+
+    await recordDemoProspect(db, 'user-1', 'contact-1', 'OFFERS #demo', 'wamid.1')
+
+    expect(recordOptInMock).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ contactId: 'contact-1', source: 'keyword', rawMessageId: 'wamid.1' }),
+    )
+    expect(db.calls['tags.insert']).toEqual([{ user_id: 'user-1', name: 'demo_prospect', color: '#10b981' }])
+    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id' }])
+  })
+
+  it('still tags the contact even if consent recording fails', async () => {
+    const db = makeFakeDb()
+    recordOptInMock.mockRejectedValueOnce(new Error('db down'))
+
+    await recordDemoProspect(db, 'user-1', 'contact-1', 'OFFERS #demo')
+
+    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id' }])
   })
 })

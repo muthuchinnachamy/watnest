@@ -206,6 +206,37 @@ vi.mock("@supabase/supabase-js", () => ({
         }
         case "contact_tags":
           return chainable({ error: null });
+        case "contact_coupons": {
+          // getOrCreateCoupon: a lookup finds nothing, then an insert
+          // "creates" a fixed fake coupon — good enough for these
+          // route-level tests, which only assert on reply text
+          // substrings, not the coupon's own persistence (see the
+          // dedicated qr-optin-webhook.test.ts for that).
+          let didInsert = false;
+          const couponObj: Chainable = {
+            select: () => couponObj,
+            eq: () => couponObj,
+            neq: () => couponObj,
+            in: () => couponObj,
+            order: () => couponObj,
+            limit: () => couponObj,
+            single: () => couponObj,
+            maybeSingle: () => couponObj,
+            update: () => couponObj,
+            insert: () => {
+              didInsert = true;
+              return couponObj;
+            },
+            upsert: () => couponObj,
+            then: (resolve, reject) =>
+              Promise.resolve(
+                didInsert
+                  ? { data: { code: "4821", amount: 50 }, error: null }
+                  : { data: null, error: null },
+              ).then(resolve, reject),
+          };
+          return couponObj;
+        }
         default:
           throw new Error(`unexpected table in test: ${table}`);
       }
@@ -520,6 +551,21 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     expect(state.contact.opt_in_status).toBe("yes");
     expect(state.contact.opt_in_source).toBe("keyword");
     expect(state.contact.opt_in_channel).toBeNull();
+  });
+
+  it("OFFERS #demo tags demo_prospect with consent source=keyword, sends the greeting+demo sequence, and creates no coupon", async () => {
+    await processWebhook(makeWebhookPayload("wamid.QR_DEMO_1", "OFFERS #demo"));
+
+    expect(state.contact.opt_in_status).toBe("yes");
+    expect(state.contact.opt_in_source).toBe("keyword");
+    expect(state.tagCreated).toBe(true);
+    // The greeting welcome text, not a QR coupon reply.
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("Welcome to Watnest") }),
+    );
+    expect(engineSendTextMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("off code") }),
+    );
   });
 
   it("STOP still wins — the QR matcher is never reached for a STOP message", async () => {

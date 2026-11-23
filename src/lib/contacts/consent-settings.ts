@@ -36,17 +36,22 @@ export interface QrReplyTexts {
  */
 export const DEFAULT_QR_REPLIES: QrReplyTexts = {
   qrWelcomeEn:
-    'Thanks for joining {shop} offers! 🎉 Your ₹50 off code: WELCOME-{code}. Show this at the counter. Reply STOP anytime.',
+    'Thanks for joining {shop} offers! 🎉 Your ₹{amount} off code: WELCOME-{code}. Show this at the counter. Reply STOP anytime.',
   qrWelcomeTa:
-    '{shop} சலுகைகளில் இணைந்ததற்கு நன்றி! 🎉 உங்கள் ₹50 தள்ளுபடி குறியீடு: WELCOME-{code}. கவுண்டரில் இதைக் காண்பிக்கவும். எப்போது வேண்டுமானாலும் STOP எனப் பதிலளிக்கவும்.',
-  qrAlreadySubscribedEn: "You're already subscribed ✅",
-  qrAlreadySubscribedTa: 'நீங்கள் ஏற்கெனவே குழுசேர்ந்துள்ளீர்கள் ✅',
+    '{shop} சலுகைகளில் இணைந்ததற்கு நன்றி! 🎉 உங்கள் ₹{amount} தள்ளுபடி குறியீடு: WELCOME-{code}. கவுண்டரில் இதைக் காண்பிக்கவும். எப்போது வேண்டுமானாலும் STOP எனப் பதிலளிக்கவும்.',
+  qrAlreadySubscribedEn: "You're already subscribed 🎉 Your code: WELCOME-{code}",
+  qrAlreadySubscribedTa: 'நீங்கள் ஏற்கெனவே குழுசேர்ந்துள்ளீர்கள் 🎉 உங்கள் குறியீடு: WELCOME-{code}',
 }
+
+/** Default pilot-phase coupon amount (₹) when an account hasn't set
+ *  its own in consent_settings.coupon_amount. */
+export const DEFAULT_COUPON_AMOUNT = 50
 
 export interface ResolvedConsentSettings {
   keywords: ConsentKeywordConfig
   replies: ConsentReplyTexts
   qrReplies: QrReplyTexts
+  couponAmount: number
 }
 
 interface ConsentSettingsRow {
@@ -60,6 +65,7 @@ interface ConsentSettingsRow {
   qr_welcome_ta: string | null
   qr_already_subscribed_en: string | null
   qr_already_subscribed_ta: string | null
+  coupon_amount: number | null
 }
 
 /**
@@ -77,7 +83,7 @@ export async function resolveConsentSettings(
   const { data } = await db
     .from('consent_settings')
     .select(
-      'opt_out_keywords, opt_in_keywords, opt_out_reply_en, opt_out_reply_ta, opt_in_reply_en, opt_in_reply_ta, qr_welcome_en, qr_welcome_ta, qr_already_subscribed_en, qr_already_subscribed_ta',
+      'opt_out_keywords, opt_in_keywords, opt_out_reply_en, opt_out_reply_ta, opt_in_reply_en, opt_in_reply_ta, qr_welcome_en, qr_welcome_ta, qr_already_subscribed_en, qr_already_subscribed_ta, coupon_amount',
     )
     .eq('user_id', userId)
     .maybeSingle()
@@ -103,6 +109,7 @@ export async function resolveConsentSettings(
       qrAlreadySubscribedTa:
         row?.qr_already_subscribed_ta || DEFAULT_QR_REPLIES.qrAlreadySubscribedTa,
     },
+    couponAmount: row?.coupon_amount ?? DEFAULT_COUPON_AMOUNT,
   }
 }
 
