@@ -236,6 +236,44 @@ describe('runWorkerCycle — per-row outcomes', () => {
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ headerImage: { id: 'media-999' } }));
   });
 
+  it('re-uploads the header image once and retries when send() rejects with a media error (T7 follow-up)', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow({ header_media_id: 'stale-media-id' })],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      whatsapp_config: [configRow()],
+    });
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Media id has expired'))
+      .mockResolvedValueOnce({ messageId: 'wamid.1' });
+    const reuploadHeaderImage = vi.fn().mockResolvedValue('fresh-media-id');
+
+    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub, reuploadHeaderImage });
+
+    expect(summary.sent).toBe(1);
+    expect(reuploadHeaderImage).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ headerImage: { id: 'fresh-media-id' } }));
+  });
+
+  it('falls back to the "en" language once when the requested language has no approved variant (T7 follow-up)', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow({ template_language: 'ta' })],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      whatsapp_config: [configRow()],
+    });
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(new MetaApiError('not found', 400, 132001))
+      .mockResolvedValueOnce({ messageId: 'wamid.1' });
+
+    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+
+    expect(summary.sent).toBe(1);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ language: 'en' }));
+  });
+
   it('omits headerImage when the broadcast has no header_media_id', async () => {
     const db = makeFakeDb({
       broadcasts: [broadcastRow()],

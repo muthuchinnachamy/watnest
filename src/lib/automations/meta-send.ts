@@ -1,4 +1,5 @@
 import { sendTextMessage, sendTemplateMessage, sendImageMessage, sendVideoMessage } from '@/lib/whatsapp/meta-api'
+import { sendTemplateWithFallbacks } from '@/lib/broadcasts/template-send'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
   sanitizePhoneForMeta,
@@ -120,14 +121,19 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
 
   const attempt = async (phone: string): Promise<string> => {
     if (input.kind === 'template') {
-      const r = await sendTemplateMessage({
-        phoneNumberId: config.phone_number_id,
-        accessToken,
-        to: phone,
-        templateName: input.templateName,
-        language: input.language,
-        params: input.params,
-      })
+      // T7 follow-up: fall back to 'en' once if the requested
+      // language has no approved template variant.
+      const r = await sendTemplateWithFallbacks(
+        {
+          phoneNumberId: config.phone_number_id,
+          accessToken,
+          to: phone,
+          templateName: input.templateName,
+          language: input.language,
+          params: input.params,
+        },
+        { send: sendTemplateMessage },
+      )
       return r.messageId
     }
     if (input.kind === 'image') {

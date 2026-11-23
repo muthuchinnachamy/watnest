@@ -5,11 +5,13 @@ import { classifyMetaError, shouldRetry, nextRunAt } from './retry';
 import { resolveVariables, fetchCustomValueIndex, type CustomValueIndex } from './variables';
 import {
   sendTemplateMessage,
+  uploadMedia,
   MetaApiError,
   type MetaSendResult,
   type TemplateHeaderImage,
   type TemplateButtonParam,
 } from '@/lib/whatsapp/meta-api';
+import { sendTemplateWithFallbacks } from './template-send';
 import { buildButtonPayload } from './button-actions';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import {
@@ -47,11 +49,41 @@ type SendFn = (args: {
   buttons?: TemplateButtonParam[];
 }) => Promise<MetaSendResult>;
 
+/** Re-uploads a broadcast's header image (from its stored public
+ *  header_image_url) and returns the new Meta media id — used to
+ *  recover from a cached header_media_id that Meta rejects at send
+ *  time (T7 follow-up: media re-upload on expiry/rejection). */
+type ReuploadHeaderImageFn = (
+  db: SupabaseClient,
+  broadcast: Broadcast,
+  phoneNumberId: string,
+  accessToken: string,
+) => Promise<string>;
+
+async function defaultReuploadHeaderImage(
+  db: SupabaseClient,
+  broadcast: Broadcast,
+  phoneNumberId: string,
+  accessToken: string,
+): Promise<string> {
+  if (!broadcast.header_image_url) {
+    throw new Error('no header_image_url stored to re-upload from');
+  }
+  const res = await fetch(broadcast.header_image_url);
+  if (!res.ok) throw new Error(`failed to fetch header image for re-upload: ${res.status}`);
+  const buffer = Buffer.from(await res.arrayBuffer());
+  const mimeType = res.headers.get('content-type') || 'image/jpeg';
+  const { mediaId } = await uploadMedia({ phoneNumberId, accessToken, buffer, mimeType, filename: 'header-image' });
+  await db.from('broadcasts').update({ header_media_id: mediaId }).eq('id', broadcast.id);
+  return mediaId;
+}
+
 export interface WorkerDeps {
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   send?: SendFn;
   decrypt?: (ciphertext: string) => string;
+  reuploadHeaderImage?: ReuploadHeaderImageFn;
   /** Rows claimed per `claim_broadcast_recipients` call. */
   batchSize?: number;
   /** Stop claiming new batches once this much wall-clock time has
@@ -104,7 +136,7 @@ async function processClaimedRow(
   contact: Contact | undefined,
   config: WhatsappConfigRow | undefined,
   customValues: CustomValueIndex,
-  deps: Required<Pick<WorkerDeps, 'now' | 'send' | 'decrypt'>>,
+  deps: Required<Pick<WorkerDeps, 'now' | 'send' | 'decrypt' | 'reuploadHeaderImage'>>,
 ): Promise<keyof Omit<WorkerCycleSummary, 'claimedTotal' | 'reaped'>> {
   if (!contact || contact.user_id !== broadcast.user_id || contact.opt_in_status !== 'yes') {
     await db
@@ -143,18 +175,27 @@ async function processClaimedRow(
 
   for (const variant of variants) {
     try {
-      const result = await deps.send({
-        phoneNumberId: config.phone_number_id,
-        accessToken: deps.decrypt(config.access_token),
-        to: variant,
-        templateName: broadcast.template_name,
-        language: broadcast.template_language,
-        params,
-        headerImage: broadcast.header_media_id ? { id: broadcast.header_media_id } : undefined,
-        buttons: broadcast.button_action
-          ? [{ type: 'quick_reply', index: 0, payload: buildButtonPayload(broadcast.button_action, broadcast.id) }]
-          : undefined,
-      });
+      const accessToken = deps.decrypt(config.access_token);
+      const result = await sendTemplateWithFallbacks(
+        {
+          phoneNumberId: config.phone_number_id,
+          accessToken,
+          to: variant,
+          templateName: broadcast.template_name,
+          language: broadcast.template_language,
+          params,
+          headerImage: broadcast.header_media_id ? { id: broadcast.header_media_id } : undefined,
+          buttons: broadcast.button_action
+            ? [{ type: 'quick_reply', index: 0, payload: buildButtonPayload(broadcast.button_action, broadcast.id) }]
+            : undefined,
+        },
+        {
+          send: deps.send,
+          reuploadHeaderImage: broadcast.header_media_id
+            ? () => deps.reuploadHeaderImage(db, broadcast, config.phone_number_id, accessToken)
+            : undefined,
+        },
+      );
       sentMessageId = result.messageId;
       lastError = null;
       break;
@@ -239,6 +280,7 @@ export async function runWorkerCycle(
   const now = deps.now ?? (() => new Date());
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const send: SendFn = deps.send ?? sendTemplateMessage;
+  const reuploadHeaderImage: ReuploadHeaderImageFn = deps.reuploadHeaderImage ?? defaultReuploadHeaderImage;
   const decryptFn = deps.decrypt ?? decrypt;
   const batchSize = deps.batchSize ?? 50;
   const timeBudgetMs = deps.timeBudgetMs ?? 50_000;
@@ -342,6 +384,7 @@ export async function runWorkerCycle(
           now,
           send,
           decrypt: decryptFn,
+          reuploadHeaderImage,
         });
         summary[outcome] += 1;
       }
