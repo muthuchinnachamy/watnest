@@ -61,6 +61,7 @@ vi.mock("@/lib/broadcasts/handle-button-tap", () => ({
 vi.mock("@/lib/automations/meta-send", () => ({
   engineSendText: engineSendTextMock,
   engineSendTemplate: vi.fn(),
+  engineSendVideo: vi.fn().mockResolvedValue({ whatsapp_message_id: "fake-video-msg-id" }),
 }));
 
 // Real decrypt() expects the GCM `iv:ct:tag` format — irrelevant to this

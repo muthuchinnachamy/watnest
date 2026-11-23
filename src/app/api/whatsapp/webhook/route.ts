@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { readFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
-import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
+import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
 import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
@@ -13,6 +15,34 @@ import { matchQrOptIn } from '@/lib/contacts/qr-optin'
 import { handleQrOptInMessage } from '@/lib/contacts/qr-optin-webhook'
 import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
 import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
+import { handleGreetingMessage } from '@/lib/contacts/demo-greeting-webhook'
+
+const DEMO_VIDEO_PATH = join(process.cwd(), 'public', 'demo', 'watnest-demo.mp4')
+const DEMO_VIDEO_STORAGE_PATH = 'demo/watnest-demo.mp4'
+
+/** Uploads the demo video to Meta once; the orchestrator caches the
+ *  returned media id in app_media and only calls this again when the
+ *  cache is missing/stale or a send failed. Throws if the file isn't
+ *  on disk yet — the caller falls back to the Storage public link. */
+async function uploadDemoVideoFromDisk(phoneNumberId: string, accessToken: string): Promise<string> {
+  if (!existsSync(DEMO_VIDEO_PATH)) {
+    throw new Error(`demo video not found at ${DEMO_VIDEO_PATH}`)
+  }
+  const buffer = readFileSync(DEMO_VIDEO_PATH)
+  const { mediaId } = await uploadMedia({
+    phoneNumberId,
+    accessToken,
+    buffer,
+    mimeType: 'video/mp4',
+    filename: 'watnest-demo.mp4',
+  })
+  return mediaId
+}
+
+function demoVideoPublicLink(): string {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL ?? ''
+  return `${base}/storage/v1/object/public/public-assets/${DEMO_VIDEO_STORAGE_PATH}`
+}
 
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -505,7 +535,7 @@ async function logWebhookEvent(
 async function processMessage(
   message: WhatsAppMessage,
   contact: { profile: { name: string }; wa_id: string },
-  config: { user_id: string; business_name?: string | null },
+  config: { user_id: string; business_name?: string | null; phone_number_id: string },
   accessToken: string
 ) {
   const userId = config.user_id
@@ -730,6 +760,24 @@ async function processMessage(
     }
 
     const qrMatch = matchQrOptIn(contentText)
+    // "OFFERS #demo" is this flow's dedicated QR source — route it to
+    // the greeting/demo-video sequence instead of the QR module's own
+    // welcome-code reply. Every other QR source (#counter, #bill,
+    // ...) keeps going through handleQrOptInMessage unchanged below.
+    if (qrMatch?.source === 'demo') {
+      const greetingResult = await handleGreetingMessage({
+        db: supabaseAdmin(),
+        userId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        contact: contactRecord,
+        text: 'demo',
+        uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
+        publicLinkFallback: demoVideoPublicLink(),
+      })
+      if (greetingResult.handled) return
+    }
+
     if (qrMatch) {
       const businessName = await resolveBusinessName(supabaseAdmin(), config)
       await handleQrOptInMessage({
@@ -746,6 +794,22 @@ async function processMessage(
       })
       return
     }
+
+    // Greeting auto-reply + demo video (plain "Hi"/"Hello"/"Demo"/
+    // "YES") — checked after the QR patterns above so a QR text never
+    // double-matches, before the opt-in fallback below so a bare
+    // greeting isn't misread as a generic opt-in keyword.
+    const greetingResult = await handleGreetingMessage({
+      db: supabaseAdmin(),
+      userId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      contact: contactRecord,
+      text: contentText,
+      uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
+      publicLinkFallback: demoVideoPublicLink(),
+    })
+    if (greetingResult.handled) return
 
     if (consentClassification === 'opt_in') {
       const businessName = await resolveBusinessName(supabaseAdmin(), config)

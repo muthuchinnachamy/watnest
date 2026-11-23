@@ -175,6 +175,41 @@ export async function sendImageMessage(args: SendImageMessageArgs): Promise<Meta
   return { messageId: data.messages[0].id }
 }
 
+export interface SendVideoMessageArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  /** Public HTTPS link or a Meta media id — same shape as sendImageMessage. */
+  video: { link: string } | { id: string }
+  caption?: string
+}
+
+/** Send a standalone video message (greeting/demo-video flow — a
+ *  cached Meta media id when available, else a public Storage link). */
+export async function sendVideoMessage(args: SendVideoMessageArgs): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, video, caption } = args
+  const url = `${META_API_BASE}/${phoneNumberId}/messages`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'video',
+      video: caption ? { ...video, caption } : video,
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
 /** Either Meta's own media id (preferred — see uploadMedia below, reused
  *  across every recipient of a broadcast) or a public HTTPS link Meta
  *  fetches itself. Exactly one of the two, matching Meta's own
