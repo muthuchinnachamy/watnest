@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Broadcast, BroadcastRecipient, RecipientStatus } from '@/types';
+import { Broadcast, BroadcastRecipient, ButtonResponse, ButtonResponseStatus, RecipientStatus } from '@/types';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -13,6 +14,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { BUTTON_ACTION_LABELS } from '@/lib/broadcasts/button-actions';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,12 +35,16 @@ import {
   Download,
   ChevronDown,
   Trash2,
+  Pause,
+  Play,
+  Ban,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   getBroadcastStatus,
   getRecipientStatus,
 } from '@/lib/broadcast-status';
+import { useBroadcastRealtime } from '@/hooks/use-broadcast-realtime';
 
 interface StatCardProps {
   label: string;
@@ -111,13 +118,19 @@ function FunnelChart({ steps }: { steps: FunnelStep[] }) {
   );
 }
 
+const RESPONSE_STATUSES: readonly ButtonResponseStatus[] = ['new', 'contacted', 'redeemed', 'booked', 'closed'];
+
 const RECIPIENT_STATUSES: readonly RecipientStatus[] = [
-  'pending',
+  'pending', // legacy rows from before T6's queue — see migration 018
+  'queued',
+  'sending',
   'sent',
   'delivered',
   'read',
   'replied',
   'failed',
+  'skipped_no_consent',
+  'cancelled',
 ];
 
 /**
@@ -146,15 +159,18 @@ export default function BroadcastDetailPage() {
   const router = useRouter();
   const broadcastId = params.id as string;
 
-  const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
-  const [recipients, setRecipients] = useState<BroadcastRecipient[]>([]);
+  const [initialBroadcast, setInitialBroadcast] = useState<Broadcast | null>(null);
+  const [initialRecipients, setInitialRecipients] = useState<BroadcastRecipient[]>([]);
+  const [responses, setResponses] = useState<ButtonResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<RecipientStatus | 'all'>(
     'all',
   );
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
 
   useEffect(() => {
     async function fetchData() {
@@ -168,7 +184,7 @@ export default function BroadcastDetailPage() {
           .single();
 
         if (bcError) throw bcError;
-        setBroadcast(bc);
+        setInitialBroadcast(bc);
 
         const { data: recs, error: recsError } = await supabase
           .from('broadcast_recipients')
@@ -177,7 +193,14 @@ export default function BroadcastDetailPage() {
           .order('created_at', { ascending: false });
 
         if (recsError) throw recsError;
-        setRecipients(recs ?? []);
+        setInitialRecipients(recs ?? []);
+
+        const { data: resps } = await supabase
+          .from('button_responses')
+          .select('*, contact:contacts(*)')
+          .eq('broadcast_id', broadcastId)
+          .order('responded_at', { ascending: false });
+        setResponses(resps ?? []);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load broadcast');
       } finally {
@@ -187,6 +210,54 @@ export default function BroadcastDetailPage() {
 
     fetchData();
   }, [broadcastId]);
+
+  // Live progress as the worker drains the queue (T6) — picks up from
+  // the one-time fetch above, then stays current via Realtime.
+  const { broadcast, setBroadcast, recipients } = useBroadcastRealtime(
+    broadcastId,
+    initialBroadcast,
+    initialRecipients,
+  );
+
+  const ACTIVE_STATUSES = ['scheduled', 'queued', 'sending'];
+
+  async function handleAction(action: 'pause' | 'resume' | 'cancel') {
+    setActionLoading(true);
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast/${broadcastId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Failed to ${action}`);
+      setBroadcast((prev) => (prev ? { ...prev, status: data.status } : prev));
+      toast.success(
+        action === 'pause'
+          ? 'Broadcast paused'
+          : action === 'resume'
+            ? 'Broadcast resumed'
+            : 'Broadcast cancelled',
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `Failed to ${action} broadcast`);
+    } finally {
+      setActionLoading(false);
+      setConfirmCancel(false);
+    }
+  }
+
+  const responseCountsByStatus = useMemo(() => {
+    const counts: Record<ButtonResponseStatus, number> = {
+      new: 0,
+      contacted: 0,
+      redeemed: 0,
+      booked: 0,
+      closed: 0,
+    };
+    for (const r of responses) counts[r.status] += 1;
+    return counts;
+  }, [responses]);
 
   const filteredRecipients = useMemo(
     () =>
@@ -303,50 +374,126 @@ export default function BroadcastDetailPage() {
           </div>
         </div>
 
-        {/* Delete — inline-confirm pattern matches the pipeline-settings
-            "Delete Pipeline" flow. Mid-send broadcasts can't be deleted
-            because orphaning in-flight Meta messages would leave the
-            funnel inconsistent. */}
-        {confirmDelete ? (
-          <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-sm">
-            <span className="text-red-300">Delete this broadcast?</span>
+        <div className="flex items-center gap-2">
+          {/* Pause/Resume/Cancel — only meaningful while the worker
+              could still touch this broadcast's queue. */}
+          {broadcast.status === 'paused' ? (
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setConfirmDelete(false)}
-              disabled={deleting}
-              className="h-7 border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+              disabled={actionLoading}
+              onClick={() => handleAction('resume')}
+              className="border-slate-700 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
             >
-              Cancel
+              <Play className="h-3.5 w-3.5" />
+              Resume
             </Button>
+          ) : (
+            ACTIVE_STATUSES.includes(broadcast.status) && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={actionLoading}
+                onClick={() => handleAction('pause')}
+                className="border-slate-700 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              >
+                <Pause className="h-3.5 w-3.5" />
+                Pause
+              </Button>
+            )
+          )}
+
+          {(ACTIVE_STATUSES.includes(broadcast.status) || broadcast.status === 'paused') &&
+            (confirmCancel ? (
+              <div className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-sm">
+                <span className="text-amber-300">Cancel this broadcast?</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmCancel(false)}
+                  disabled={actionLoading}
+                  className="h-7 border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+                >
+                  Back
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => handleAction('cancel')}
+                  disabled={actionLoading}
+                  className="h-7 bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {actionLoading ? 'Cancelling…' : 'Confirm'}
+                </Button>
+              </div>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={actionLoading}
+                onClick={() => setConfirmCancel(true)}
+                className="border-amber-500/30 bg-transparent text-amber-400 hover:bg-amber-500/10 disabled:opacity-40"
+              >
+                <Ban className="h-3.5 w-3.5" />
+                Cancel
+              </Button>
+            ))}
+
+          {/* Delete — inline-confirm pattern matches the pipeline-settings
+              "Delete Pipeline" flow. Can't delete while the worker might
+              still be actively touching this broadcast, or while it's
+              merely paused (there's still unsent work — cancel it first
+              if that's the intent) — orphaning in-flight Meta messages or
+              a resumable queue would leave the funnel inconsistent. */}
+          {confirmDelete ? (
+            <div className="flex items-center gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-sm">
+              <span className="text-red-300">Delete this broadcast?</span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDelete(false)}
+                disabled={deleting}
+                className="h-7 border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="h-7 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deleting ? 'Deleting…' : 'Confirm'}
+              </Button>
+            </div>
+          ) : (
             <Button
+              variant="outline"
               size="sm"
-              onClick={handleDelete}
-              disabled={deleting}
-              className="h-7 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              disabled={ACTIVE_STATUSES.includes(broadcast.status) || broadcast.status === 'paused'}
+              onClick={() => setConfirmDelete(true)}
+              title={
+                ACTIVE_STATUSES.includes(broadcast.status) || broadcast.status === 'paused'
+                  ? 'Cancel the broadcast first, then delete'
+                  : 'Delete this broadcast'
+              }
+              className="border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
             >
-              {deleting ? 'Deleting…' : 'Confirm'}
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
             </Button>
-          </div>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={broadcast.status === 'sending'}
-            onClick={() => setConfirmDelete(true)}
-            title={
-              broadcast.status === 'sending'
-                ? 'Cannot delete while a broadcast is actively sending'
-                : 'Delete this broadcast'
-            }
-            className="border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Delete
-          </Button>
-        )}
+          )}
+        </div>
       </div>
 
+      <Tabs defaultValue="overview">
+        <TabsList variant="line" className="border-b border-slate-800">
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          {broadcast.button_action && (
+            <TabsTrigger value="responses">Responses ({responses.length})</TabsTrigger>
+          )}
+        </TabsList>
+
+        <TabsContent value="overview" className="space-y-6 pt-4">
       {/* Stats — 6 cards: Total / Sent / Delivered / Read / Replied / Failed */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard
@@ -523,6 +670,64 @@ export default function BroadcastDetailPage() {
           </div>
         )}
       </div>
+        </TabsContent>
+
+        {broadcast.button_action && (
+          <TabsContent value="responses" className="space-y-6 pt-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {RESPONSE_STATUSES.map((s) => (
+                <div key={s} className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+                  <p className="text-2xl font-bold text-white">{responseCountsByStatus[s]}</p>
+                  <p className="text-xs capitalize text-slate-400">{s}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-900">
+              {responses.length === 0 ? (
+                <div className="flex h-32 items-center justify-center">
+                  <p className="text-sm text-slate-400">No one has tapped the button yet.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="border-slate-800 hover:bg-transparent">
+                        <TableHead className="text-slate-400">Contact</TableHead>
+                        <TableHead className="text-slate-400">Code</TableHead>
+                        <TableHead className="text-slate-400">Responded</TableHead>
+                        <TableHead className="text-slate-400">Status</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {responses.map((r) => (
+                        <TableRow key={r.id} className="border-slate-800">
+                          <TableCell className="font-medium text-white">
+                            {r.contact?.name || r.contact?.phone || 'Unknown'}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-slate-300">{r.code ?? '-'}</TableCell>
+                          <TableCell className="text-slate-400">
+                            {new Date(r.responded_at).toLocaleString()}
+                          </TableCell>
+                          <TableCell className="text-slate-300">{r.status}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Action: {BUTTON_ACTION_LABELS[broadcast.button_action]}. Manage every response (across all
+              broadcasts) at{' '}
+              <Link href="/responses" className="text-primary hover:underline">
+                /responses
+              </Link>
+              .
+            </p>
+          </TabsContent>
+        )}
+      </Tabs>
     </div>
   );
 }

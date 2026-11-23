@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
@@ -8,38 +8,50 @@ import { MessageTemplate } from '@/types';
 import { Step1ChooseTemplate } from '@/components/broadcasts/step1-choose-template';
 import { Step2SelectAudience } from '@/components/broadcasts/step2-select-audience';
 import { Step3Personalize } from '@/components/broadcasts/step3-personalize';
+import { StepHeaderImage } from '@/components/broadcasts/step-header-image';
 import { Step4ScheduleSend } from '@/components/broadcasts/step4-schedule-send';
 import { useBroadcastSending } from '@/hooks/use-broadcast-sending';
+import type { AudienceConfig } from '@/lib/broadcasts/audience';
+import type { VariableMapping } from '@/lib/broadcasts/variables';
+import type { ButtonActionConfig } from '@/lib/broadcasts/button-actions';
 import { Check } from 'lucide-react';
 
-const steps = [
-  { label: 'Template', key: 'template' },
-  { label: 'Audience', key: 'audience' },
-  { label: 'Personalize', key: 'personalize' },
-  { label: 'Send', key: 'send' },
-] as const;
+type StepKey = 'template' | 'audience' | 'personalize' | 'image' | 'send';
+interface StepDef {
+  label: string;
+  key: StepKey;
+}
 
 export default function NewBroadcastPage() {
   const router = useRouter();
-  const { createAndSendBroadcast, isProcessing, progress } = useBroadcastSending();
+  const { createAndSendBroadcast, isProcessing } = useBroadcastSending();
 
   const [currentStep, setCurrentStep] = useState(0);
   const [template, setTemplate] = useState<MessageTemplate | null>(null);
-  const [audience, setAudience] = useState<{
-    type: 'all' | 'tags' | 'custom_field' | 'csv';
-    tagIds?: string[];
-    customField?: {
-      fieldId: string;
-      operator: 'is' | 'is_not' | 'contains';
-      value: string;
-    };
-    csvContacts?: { phone: string; name?: string }[];
-    excludeTagIds?: string[];
-  }>({ type: 'all' });
-  const [variables, setVariables] = useState<
-    Record<string, { type: 'static' | 'field' | 'custom_field'; value: string }>
-  >({});
+  const [audience, setAudience] = useState<AudienceConfig>({ type: 'all' });
+  const [variables, setVariables] = useState<Record<string, VariableMapping>>({});
   const [name, setName] = useState('');
+  const [scheduledAt, setScheduledAt] = useState<string | null>(null);
+  const [headerImageUrl, setHeaderImageUrl] = useState<string | null>(null);
+  const [buttonAction, setButtonAction] = useState<ButtonActionConfig | null>(null);
+
+  // The Image step (T7) only exists for a template with an IMAGE
+  // header, inserted between Personalize and Send — by then the
+  // body text is already filled in, so its live preview can show it.
+  const steps: StepDef[] = useMemo(() => {
+    const base: StepDef[] = [
+      { label: 'Template', key: 'template' },
+      { label: 'Audience', key: 'audience' },
+      { label: 'Personalize', key: 'personalize' },
+    ];
+    if (template?.header_type === 'image') {
+      base.push({ label: 'Image', key: 'image' });
+    }
+    base.push({ label: 'Send', key: 'send' });
+    return base;
+  }, [template?.header_type]);
+
+  const stepKey = steps[currentStep]?.key ?? 'template';
 
   async function handleSend() {
     if (!template) return;
@@ -48,15 +60,16 @@ export default function NewBroadcastPage() {
       const broadcastId = await createAndSendBroadcast({
         name,
         template,
-        audience: {
-          type: audience.type,
-          tagIds: audience.tagIds,
-          customField: audience.customField,
-          csvContacts: audience.csvContacts,
-          excludeTagIds: audience.excludeTagIds,
-        },
+        audience,
         variables,
+        scheduledAt,
+        headerImageUrl,
+        buttonAction,
       });
+      // Sending itself now happens server-side via the queued worker
+      // (T6) — this just confirms the broadcast was queued, then hands
+      // off to the detail page's Realtime-driven progress view.
+      toast.success(scheduledAt ? 'Broadcast scheduled' : 'Broadcast queued — sending shortly');
       router.push(`/broadcasts/${broadcastId}`);
     } catch (err) {
       // Previously swallowed with console.error — the wizard would
@@ -101,6 +114,12 @@ export default function NewBroadcastPage() {
         type: audience.type,
         tagIds: audience.tagIds,
       },
+      header_image_url: headerImageUrl,
+      button_action: buttonAction?.action ?? null,
+      offer_code_prefix: buttonAction?.offerCodePrefix ?? null,
+      action_valid_until: buttonAction?.actionValidUntil ?? null,
+      action_reply_en: buttonAction?.actionReplyEn ?? null,
+      action_reply_ta: buttonAction?.actionReplyTa ?? null,
       status: 'draft',
       total_recipients: 0,
       sent_count: 0,
@@ -177,42 +196,56 @@ export default function NewBroadcastPage() {
             pointerEvents: isProcessing ? 'none' : 'auto',
           }}
         >
-          {currentStep === 0 && (
+          {stepKey === 'template' && (
             <Step1ChooseTemplate
               selectedTemplate={template}
               onSelect={setTemplate}
-              onNext={() => setCurrentStep(1)}
+              onNext={() => setCurrentStep((s) => s + 1)}
               onBack={() => router.push('/broadcasts')}
             />
           )}
-          {currentStep === 1 && (
+          {stepKey === 'audience' && (
             <Step2SelectAudience
               audience={audience}
               onUpdate={setAudience}
-              onNext={() => setCurrentStep(2)}
-              onBack={() => setCurrentStep(0)}
+              templateCategory={template?.category}
+              onNext={() => setCurrentStep((s) => s + 1)}
+              onBack={() => setCurrentStep((s) => s - 1)}
             />
           )}
-          {currentStep === 2 && template && (
+          {stepKey === 'personalize' && template && (
             <Step3Personalize
               template={template}
               variables={variables}
               onUpdate={setVariables}
-              onNext={() => setCurrentStep(3)}
-              onBack={() => setCurrentStep(1)}
+              onNext={() => setCurrentStep((s) => s + 1)}
+              onBack={() => setCurrentStep((s) => s - 1)}
             />
           )}
-          {currentStep === 3 && template && (
+          {stepKey === 'image' && template && (
+            <StepHeaderImage
+              template={template}
+              variables={variables}
+              imageUrl={headerImageUrl}
+              onImageUrlChange={setHeaderImageUrl}
+              onNext={() => setCurrentStep((s) => s + 1)}
+              onBack={() => setCurrentStep((s) => s - 1)}
+            />
+          )}
+          {stepKey === 'send' && template && (
             <Step4ScheduleSend
               name={name}
               onNameChange={setName}
               template={template}
               audience={audience}
+              scheduledAt={scheduledAt}
+              onScheduledAtChange={setScheduledAt}
+              buttonAction={buttonAction}
+              onButtonActionChange={setButtonAction}
               onSend={handleSend}
               onSaveDraft={handleSaveDraft}
-              onBack={() => setCurrentStep(2)}
+              onBack={() => setCurrentStep((s) => s - 1)}
               isProcessing={isProcessing}
-              progress={progress}
             />
           )}
         </div>

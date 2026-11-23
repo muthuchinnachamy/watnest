@@ -84,8 +84,11 @@ export default function BroadcastsPage() {
     fetchBroadcasts();
   }, []);
 
+  // 'queued'/'scheduled' (T6) can flip to 'sending' at any moment once
+  // the worker's next cron tick claims them — poll for those too, not
+  // just 'sending' itself.
   const anySending = useMemo(
-    () => broadcasts.some((b) => b.status === 'sending'),
+    () => broadcasts.some((b) => ['queued', 'scheduled', 'sending'].includes(b.status)),
     [broadcasts],
   );
 

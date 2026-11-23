@@ -1,53 +1,60 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
+import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
+import { uploadMedia } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
-import {
-  sanitizePhoneForMeta,
-  isValidE164,
-  phoneVariants,
-  isRecipientNotAllowedError,
-} from '@/lib/whatsapp/phone-utils'
-import {
-  checkRateLimit,
-  rateLimitResponse,
-  RATE_LIMITS,
-} from '@/lib/rate-limit'
+import { isAllowedHeaderImageMime, MAX_HEADER_IMAGE_BYTES } from '@/lib/broadcasts/image-upload'
+import { BUTTON_ACTIONS } from '@/lib/broadcasts/button-actions'
+import type { ButtonAction } from '@/types'
 
-interface BroadcastResult {
-  phone: string
-  status: 'sent' | 'failed'
-  whatsapp_message_id?: string
-  error?: string
+interface CreateBroadcastBody {
+  name?: unknown
+  template_name?: unknown
+  template_language?: unknown
+  template_variables?: unknown
+  contactIds?: unknown
+  scheduled_at?: unknown
+  /** Supabase Storage public URL for an IMAGE-header template (T7) —
+   *  uploaded once to Meta below, never trusted as the send-time asset
+   *  itself (the worker always sends by the resulting Meta media id). */
+  headerImageUrl?: unknown
+  /** Quick-reply button config (T8) — see migration 020. */
+  buttonAction?: unknown
+  offerCodePrefix?: unknown
+  actionValidUntil?: unknown
+  actionReplyEn?: unknown
+  actionReplyTa?: unknown
 }
+
+const DEFAULT_SEND_RATE = 10
+const MAX_SEND_RATE = 20
 
 /**
- * Two input shapes are accepted:
+ * Create + queue a broadcast (T6). This used to also send every
+ * message synchronously, in a plain for-loop, inside this one
+ * request — no throttle, no retry, and it timed out on larger
+ * recipient lists. Sending now happens entirely in
+ * POST /api/whatsapp/broadcast/worker, drained on a schedule; this
+ * route's only job is to create the `broadcasts` row and one
+ * `broadcast_recipients` row per recipient with status 'queued' (or
+ * 'scheduled' if `scheduled_at` is in the future), then return
+ * immediately.
  *
- *   NEW (preferred — supports per-recipient variable substitution):
- *     {
- *       recipients: Array<{ phone: string; params: string[] }>,
- *       template_name, template_language
- *     }
+ * Deliberately takes `contactIds`, never phone numbers or
+ * pre-resolved per-contact template params — each row stores only the
+ * contactId; the worker re-resolves the current phone/consent/
+ * template variables from the DB right before it actually sends (see
+ * src/lib/broadcasts/worker.ts), so a contact who opts out, or whose
+ * custom-field values change, between queueing and a (possibly much
+ * later, if scheduled) send is still caught correctly — this is the
+ * T5 "assertion right before each send" guarantee, just relocated
+ * from this route to the worker now that sending moved there too.
  *
- *   LEGACY (all phones receive the same params — kept so existing
- *   callers don't break):
- *     {
- *       phone_numbers: string[],
- *       template_params: string[],
- *       template_name, template_language
- *     }
- *
- * Previous implementation only supported the legacy shape, and the
- * sending hook was forced to ship every batch with `templateParams[0]`
- * — meaning every recipient got contact-0's personalization. The new
- * shape is what actually fixes that.
+ * `contactIds` are re-verified against this user's own `contacts`
+ * here (existence + ownership) before any row is inserted — a
+ * crafted id that isn't actually one of this user's contacts is
+ * silently dropped rather than creating a dangling recipient row.
  */
-interface NewRecipient {
-  phone: string
-  params?: string[]
-}
-
 export async function POST(request: Request) {
   try {
     const supabase = await createClient()
@@ -61,55 +68,53 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    // Per-user broadcast budget. Note: this limits how often a user
-    // can *start* a campaign, not how many messages go out inside
-    // one — the fan-out loop below runs without additional gating.
+    // Per-user broadcast-creation budget — unchanged from before.
     const limit = checkRateLimit(`broadcast:${user.id}`, RATE_LIMITS.broadcast)
     if (!limit.success) {
       return rateLimitResponse(limit)
     }
 
-    const body = await request.json()
+    const body = (await request.json()) as CreateBroadcastBody
     const {
-      recipients: newRecipients,
-      phone_numbers,
+      name,
       template_name,
       template_language,
-      template_params,
+      template_variables,
+      contactIds,
+      scheduled_at,
+      headerImageUrl,
+      buttonAction,
+      offerCodePrefix,
+      actionValidUntil,
+      actionReplyEn,
+      actionReplyTa,
     } = body
 
-    // Normalize to a list of {phone, params} regardless of shape.
-    let recipients: NewRecipient[]
-    if (Array.isArray(newRecipients) && newRecipients.length > 0) {
-      recipients = newRecipients
-    } else if (Array.isArray(phone_numbers) && phone_numbers.length > 0) {
-      const shared: string[] = Array.isArray(template_params)
-        ? template_params
-        : []
-      recipients = phone_numbers.map((phone: string) => ({
-        phone,
-        params: shared,
-      }))
-    } else {
+    if (typeof name !== 'string' || !name.trim()) {
+      return NextResponse.json({ error: 'name is required' }, { status: 400 })
+    }
+    if (typeof template_name !== 'string' || !template_name) {
+      return NextResponse.json({ error: 'template_name is required' }, { status: 400 })
+    }
+    if (buttonAction != null && !BUTTON_ACTIONS.includes(buttonAction as ButtonAction)) {
+      return NextResponse.json({ error: 'buttonAction is not a recognized action' }, { status: 400 })
+    }
+    if (!Array.isArray(contactIds) || contactIds.length === 0) {
       return NextResponse.json(
-        {
-          error:
-            'Provide either `recipients` (preferred) or `phone_numbers` — must be a non-empty array',
-        },
-        { status: 400 }
+        { error: '`contactIds` must be a non-empty array of contact ids' },
+        { status: 400 },
       )
     }
-
-    if (!template_name) {
-      return NextResponse.json(
-        { error: 'template_name is required' },
-        { status: 400 }
-      )
+    const uniqueContactIds = [
+      ...new Set(contactIds.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+    ]
+    if (uniqueContactIds.length === 0) {
+      return NextResponse.json({ error: 'No valid contact id in `contactIds`' }, { status: 400 })
     }
 
     const { data: config, error: configError } = await supabase
       .from('whatsapp_config')
-      .select('*')
+      .select('id, phone_number_id, access_token')
       .eq('user_id', user.id)
       .single()
 
@@ -119,93 +124,167 @@ export async function POST(request: Request) {
           error:
             'WhatsApp not configured. Please set up your WhatsApp integration first.',
         },
-        { status: 400 }
+        { status: 400 },
       )
     }
 
-    const accessToken = decrypt(config.access_token)
-
-    const results: BroadcastResult[] = []
-    let sentCount = 0
-    let failedCount = 0
-
-    for (const recipient of recipients) {
-      const sanitized = sanitizePhoneForMeta(recipient.phone)
-
-      if (!isValidE164(sanitized)) {
-        results.push({
-          phone: recipient.phone,
-          status: 'failed',
-          error: 'Invalid phone number format',
-        })
-        failedCount++
-        continue
+    // IMAGE-header template (T7) — upload the wizard-chosen image to
+    // Meta ONCE here, reusing the resulting media id for every
+    // recipient (see worker.ts). Re-validates type/size server-side
+    // even though the browser already compressed — never trust a
+    // client-supplied URL's actual content without checking it.
+    let headerMediaId: string | null = null
+    if (typeof headerImageUrl === 'string' && headerImageUrl) {
+      const imageRes = await fetch(headerImageUrl)
+      if (!imageRes.ok) {
+        return NextResponse.json({ error: 'Could not fetch the uploaded header image' }, { status: 400 })
       }
-
-      // Retry with phone variants on "not in allowed list" so numbers
-      // that differ only in a trunk-prefix 0 still reach recipients.
-      const variants = phoneVariants(sanitized)
-      let sentMessageId: string | null = null
-      let lastError: string | null = null
-
-      for (const variant of variants) {
-        try {
-          const result = await sendTemplateMessage({
-            phoneNumberId: config.phone_number_id,
-            accessToken,
-            to: variant,
-            templateName: template_name,
-            language: template_language || 'en_US',
-            params: recipient.params ?? [],
-          })
-          sentMessageId = result.messageId
-          lastError = null
-          break
-        } catch (error) {
-          const errorMessage =
-            error instanceof Error ? error.message : 'Unknown error'
-          if (!isRecipientNotAllowedError(errorMessage)) {
-            lastError = errorMessage
-            break
-          }
-          lastError = errorMessage
-          // retry with next variant
-        }
-      }
-
-      if (sentMessageId) {
-        results.push({
-          phone: recipient.phone,
-          status: 'sent',
-          whatsapp_message_id: sentMessageId,
-        })
-        sentCount++
-      } else {
-        console.error(
-          `Failed to send broadcast to ${recipient.phone}:`,
-          lastError
+      const mimeType = imageRes.headers.get('content-type') ?? ''
+      if (!isAllowedHeaderImageMime(mimeType)) {
+        return NextResponse.json(
+          { error: 'Header image must be JPEG or PNG' },
+          { status: 400 },
         )
-        results.push({
-          phone: recipient.phone,
-          status: 'failed',
-          error: lastError || 'Unknown error',
+      }
+      const buffer = Buffer.from(await imageRes.arrayBuffer())
+      if (buffer.byteLength > MAX_HEADER_IMAGE_BYTES) {
+        return NextResponse.json({ error: 'Header image exceeds the 5 MB limit' }, { status: 400 })
+      }
+      try {
+        const { mediaId } = await uploadMedia({
+          phoneNumberId: config.phone_number_id,
+          accessToken: decrypt(config.access_token),
+          buffer,
+          mimeType,
+          filename: 'header-image',
         })
-        failedCount++
+        headerMediaId = mediaId
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Unknown error'
+        return NextResponse.json(
+          { error: `Failed to upload header image to WhatsApp: ${message}` },
+          { status: 502 },
+        )
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      total: recipients.length,
-      sent: sentCount,
-      failed: failedCount,
-      results,
-    })
+    // Ownership check — never trust that a contactId in the request
+    // actually belongs to this user (see docstring above).
+    const { data: ownedContacts, error: contactsError } = await supabase
+      .from('contacts')
+      .select('id')
+      .eq('user_id', user.id)
+      .in('id', uniqueContactIds)
+
+    if (contactsError) {
+      return NextResponse.json(
+        { error: `Failed to verify recipients: ${contactsError.message}` },
+        { status: 500 },
+      )
+    }
+    const verifiedContactIds = (ownedContacts ?? []).map((c) => c.id as string)
+    if (verifiedContactIds.length === 0) {
+      return NextResponse.json(
+        { error: 'None of the given contactIds belong to this account' },
+        { status: 400 },
+      )
+    }
+
+    const { data: settingsRow } = await supabase
+      .from('consent_settings')
+      .select('send_rate_per_second')
+      .eq('user_id', user.id)
+      .maybeSingle()
+    const ratePerSecond = Math.min(
+      MAX_SEND_RATE,
+      Math.max(1, settingsRow?.send_rate_per_second ?? DEFAULT_SEND_RATE),
+    )
+
+    const now = new Date()
+    let scheduledAtIso: string | null = null
+    if (typeof scheduled_at === 'string' && scheduled_at) {
+      const parsed = new Date(scheduled_at)
+      if (!Number.isNaN(parsed.getTime()) && parsed.getTime() > now.getTime()) {
+        scheduledAtIso = parsed.toISOString()
+      }
+    }
+    const runAtIso = scheduledAtIso ?? now.toISOString()
+    const initialStatus = scheduledAtIso ? 'scheduled' : 'queued'
+
+    let actionValidUntilIso: string | null = null
+    if (typeof actionValidUntil === 'string' && actionValidUntil) {
+      const parsed = new Date(actionValidUntil)
+      if (!Number.isNaN(parsed.getTime())) actionValidUntilIso = parsed.toISOString()
+    }
+
+    const { data: broadcast, error: broadcastError } = await supabase
+      .from('broadcasts')
+      .insert({
+        user_id: user.id,
+        name: name.trim(),
+        template_name,
+        template_language: typeof template_language === 'string' ? template_language : 'en_US',
+        template_variables: template_variables ?? {},
+        scheduled_at: scheduledAtIso,
+        header_image_url: typeof headerImageUrl === 'string' ? headerImageUrl : null,
+        header_media_id: headerMediaId,
+        button_action: buttonAction ?? null,
+        offer_code_prefix: typeof offerCodePrefix === 'string' ? offerCodePrefix : null,
+        action_valid_until: actionValidUntilIso,
+        action_reply_en: typeof actionReplyEn === 'string' && actionReplyEn ? actionReplyEn : null,
+        action_reply_ta: typeof actionReplyTa === 'string' && actionReplyTa ? actionReplyTa : null,
+        status: initialStatus,
+        rate_per_second: ratePerSecond,
+        total_recipients: verifiedContactIds.length,
+        sent_count: 0,
+        delivered_count: 0,
+        read_count: 0,
+        replied_count: 0,
+        failed_count: 0,
+      })
+      .select()
+      .single()
+
+    if (broadcastError || !broadcast) {
+      return NextResponse.json(
+        { error: `Failed to create broadcast: ${broadcastError?.message ?? 'unknown error'}` },
+        { status: 500 },
+      )
+    }
+
+    const INSERT_BATCH_SIZE = 500
+    for (let i = 0; i < verifiedContactIds.length; i += INSERT_BATCH_SIZE) {
+      const slice = verifiedContactIds.slice(i, i + INSERT_BATCH_SIZE)
+      const { error: recipientError } = await supabase.from('broadcast_recipients').insert(
+        slice.map((contactId) => ({
+          broadcast_id: broadcast.id,
+          contact_id: contactId,
+          status: 'queued' as const,
+          run_at: runAtIso,
+        })),
+      )
+      if (recipientError) {
+        await supabase
+          .from('broadcasts')
+          .update({ status: 'failed' })
+          .eq('id', broadcast.id)
+        return NextResponse.json(
+          { error: `Failed to queue recipients: ${recipientError.message}` },
+          { status: 500 },
+        )
+      }
+    }
+
+    return NextResponse.json(
+      {
+        broadcastId: broadcast.id as string,
+        status: initialStatus,
+        queued: verifiedContactIds.length,
+      },
+      { status: 202 },
+    )
   } catch (error) {
     console.error('Error in WhatsApp broadcast POST:', error)
-    return NextResponse.json(
-      { error: 'Failed to process broadcast' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Failed to create broadcast' }, { status: 500 })
   }
 }
