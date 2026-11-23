@@ -24,18 +24,44 @@ export interface MetaPhoneInfo {
 }
 
 interface MetaErrorResponse {
-  error?: { message?: string; code?: number; type?: string }
+  error?: { message?: string; code?: number; type?: string; error_subcode?: number }
+}
+
+/**
+ * Thrown by every Meta API call on a non-2xx response. Still a plain
+ * Error subclass — `.message` is Meta's human-readable text, so the
+ * existing regex-based callers (e.g. isRecipientNotAllowedError) keep
+ * working unchanged — but carries the structured httpStatus/code/
+ * errorSubcode a caller needs to classify retryable vs permanent
+ * failures (see src/lib/broadcasts/retry.ts) without re-parsing text.
+ */
+export class MetaApiError extends Error {
+  readonly httpStatus: number
+  readonly code?: number
+  readonly errorSubcode?: number
+
+  constructor(message: string, httpStatus: number, code?: number, errorSubcode?: number) {
+    super(message)
+    this.name = 'MetaApiError'
+    this.httpStatus = httpStatus
+    this.code = code
+    this.errorSubcode = errorSubcode
+  }
 }
 
 async function throwMetaError(response: Response, fallback: string): Promise<never> {
   let message = fallback
+  let code: number | undefined
+  let errorSubcode: number | undefined
   try {
     const data = (await response.json()) as MetaErrorResponse
     if (data.error?.message) message = data.error.message
+    code = data.error?.code
+    errorSubcode = data.error?.error_subcode
   } catch {
     // response body wasn't JSON — keep the fallback
   }
-  throw new Error(message)
+  throw new MetaApiError(message, response.status, code, errorSubcode)
 }
 
 // ============================================================
@@ -113,13 +139,129 @@ export async function sendTextMessage(
   return { messageId: data.messages[0].id }
 }
 
+export interface SendImageMessageArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  /** Public HTTPS link or a Meta media id, same shape as a template
+   *  header image (T7). */
+  image: { link: string } | { id: string }
+  caption?: string
+}
+
+/** Send a standalone image message (T8 — resending a broadcast's
+ *  attached image alongside a get_details/price_list reply). */
+export async function sendImageMessage(args: SendImageMessageArgs): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, image, caption } = args
+  const url = `${META_API_BASE}/${phoneNumberId}/messages`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'image',
+      image: caption ? { ...image, caption } : image,
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
+/** Either Meta's own media id (preferred — see uploadMedia below, reused
+ *  across every recipient of a broadcast) or a public HTTPS link Meta
+ *  fetches itself. Exactly one of the two, matching Meta's own
+ *  `image` object shape for a template header parameter. */
+export type TemplateHeaderImage = { id: string } | { link: string }
+
+/**
+ * One template BUTTON component's dynamic parameter — only needed for
+ * a button whose approved template defines a variable (a dynamic URL
+ * suffix, or a quick-reply payload distinguishing which button was
+ * tapped). A plain static button (e.g. a fixed "Claim offer" quick
+ * reply with no variable) needs no button component at all; Meta
+ * renders it straight from the approved template definition. `index`
+ * is the button's 0-based position among the template's buttons,
+ * exactly as Meta numbers them.
+ *
+ * Plumbing for T8 (button click tracking) — not yet exercised by any
+ * caller in T7's image-header broadcasts, which use a static button.
+ */
+export type TemplateButtonParam =
+  | { type: 'url'; index: number; text: string }
+  | { type: 'quick_reply'; index: number; payload: string }
+  | { type: 'copy_code'; index: number; code: string }
+
+export interface BuildTemplateComponentsArgs {
+  headerImage?: TemplateHeaderImage
+  /** Body `{{n}}` values, in order — same meaning as the old `params`. */
+  bodyParams?: string[]
+  buttons?: TemplateButtonParam[]
+}
+
+/**
+ * Builds the Cloud API `template.components` array. Pulled out of
+ * sendTemplateMessage as its own pure function specifically so it's
+ * unit-testable without a network mock — see meta-api.test.ts.
+ * https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
+ */
+export function buildTemplateComponents(
+  args: BuildTemplateComponentsArgs
+): Record<string, unknown>[] {
+  const components: Record<string, unknown>[] = []
+
+  if (args.headerImage) {
+    components.push({
+      type: 'header',
+      parameters: [{ type: 'image', image: args.headerImage }],
+    })
+  }
+
+  if (args.bodyParams && args.bodyParams.length > 0) {
+    components.push({
+      type: 'body',
+      parameters: args.bodyParams.map((p) => ({ type: 'text', text: String(p) })),
+    })
+  }
+
+  for (const button of args.buttons ?? []) {
+    const parameters =
+      button.type === 'url'
+        ? [{ type: 'text', text: button.text }]
+        : button.type === 'quick_reply'
+          ? [{ type: 'payload', payload: button.payload }]
+          : [{ type: 'coupon_code', coupon_code: button.code }]
+    components.push({
+      type: 'button',
+      sub_type: button.type,
+      index: String(button.index),
+      parameters,
+    })
+  }
+
+  return components
+}
+
 export interface SendTemplateMessageArgs {
   phoneNumberId: string
   accessToken: string
   to: string
   templateName: string
   language?: string
+  /** Body `{{n}}` values, in order. Unchanged from before T7. */
   params?: string[]
+  /** Set when the template's header_type is 'image' (T7). */
+  headerImage?: TemplateHeaderImage
+  /** Only for a button whose template defines a dynamic parameter —
+   *  see TemplateButtonParam's docstring. */
+  buttons?: TemplateButtonParam[]
   /** Meta's message_id of the message being replied to. */
   contextMessageId?: string
 }
@@ -138,22 +280,19 @@ export async function sendTemplateMessage(
     templateName,
     language = 'en_US',
     params,
+    headerImage,
+    buttons,
     contextMessageId,
   } = args
   const url = `${META_API_BASE}/${phoneNumberId}/messages`
 
+  const components = buildTemplateComponents({ headerImage, bodyParams: params, buttons })
   const template: Record<string, unknown> = {
     name: templateName,
     language: { code: language },
   }
-
-  if (params && params.length > 0) {
-    template.components = [
-      {
-        type: 'body',
-        parameters: params.map((p) => ({ type: 'text', text: String(p) })),
-      },
-    ]
+  if (components.length > 0) {
+    template.components = components
   }
 
   const body: Record<string, unknown> = {
@@ -180,6 +319,49 @@ export async function sendTemplateMessage(
   }
   const data = await response.json()
   return { messageId: data.messages[0].id }
+}
+
+export interface UploadMediaArgs {
+  phoneNumberId: string
+  accessToken: string
+  /** Raw file bytes. */
+  buffer: Buffer
+  mimeType: string
+  filename: string
+}
+
+export interface UploadMediaResult {
+  mediaId: string
+}
+
+/**
+ * Upload a file to Meta once, getting back a media id that can be
+ * reused as a template header image parameter for every recipient of
+ * a broadcast (T7) — avoids Meta re-fetching an external link per
+ * recipient, and avoids depending on our own Storage bucket's uptime
+ * for every single send.
+ * https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media
+ */
+export async function uploadMedia(args: UploadMediaArgs): Promise<UploadMediaResult> {
+  const { phoneNumberId, accessToken, buffer, mimeType, filename } = args
+  const url = `${META_API_BASE}/${phoneNumberId}/media`
+
+  const form = new FormData()
+  form.append('messaging_product', 'whatsapp')
+  form.append('type', mimeType)
+  form.append('file', new Blob([new Uint8Array(buffer)], { type: mimeType }), filename)
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: form,
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  if (!data.id) throw new Error('Meta media upload response had no id')
+  return { mediaId: data.id as string }
 }
 
 // ============================================================

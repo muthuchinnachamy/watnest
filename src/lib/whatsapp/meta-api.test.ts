@@ -3,6 +3,9 @@ import {
   INTERACTIVE_LIMITS,
   sendInteractiveButtons,
   sendInteractiveList,
+  buildTemplateComponents,
+  sendTemplateMessage,
+  uploadMedia,
 } from "./meta-api";
 
 // All assertions in this file run BEFORE the network call. We stub fetch
@@ -265,5 +268,264 @@ describe("sendInteractiveList — validation", () => {
         },
       },
     });
+  });
+});
+
+describe("buildTemplateComponents — T7 image header + body + button", () => {
+  it("returns an empty array when nothing is given", () => {
+    expect(buildTemplateComponents({})).toEqual([]);
+  });
+
+  it("builds a header component for an image by Meta media id", () => {
+    expect(buildTemplateComponents({ headerImage: { id: "media-123" } })).toEqual([
+      { type: "header", parameters: [{ type: "image", image: { id: "media-123" } }] },
+    ]);
+  });
+
+  it("builds a header component for an image by https link", () => {
+    expect(
+      buildTemplateComponents({ headerImage: { link: "https://example.com/offer.jpg" } }),
+    ).toEqual([
+      {
+        type: "header",
+        parameters: [{ type: "image", image: { link: "https://example.com/offer.jpg" } }],
+      },
+    ]);
+  });
+
+  it("builds a body component from bodyParams, in order", () => {
+    expect(buildTemplateComponents({ bodyParams: ["Priya", "20% OFF"] })).toEqual([
+      {
+        type: "body",
+        parameters: [
+          { type: "text", text: "Priya" },
+          { type: "text", text: "20% OFF" },
+        ],
+      },
+    ]);
+  });
+
+  it("omits the body component when bodyParams is empty", () => {
+    expect(buildTemplateComponents({ bodyParams: [] })).toEqual([]);
+  });
+
+  it("builds a url button component with its dynamic text parameter", () => {
+    expect(
+      buildTemplateComponents({ buttons: [{ type: "url", index: 0, text: "promo42" }] }),
+    ).toEqual([
+      {
+        type: "button",
+        sub_type: "url",
+        index: "0",
+        parameters: [{ type: "text", text: "promo42" }],
+      },
+    ]);
+  });
+
+  it("builds a quick_reply button component with its payload parameter", () => {
+    expect(
+      buildTemplateComponents({
+        buttons: [{ type: "quick_reply", index: 1, payload: "CLAIM_OFFER" }],
+      }),
+    ).toEqual([
+      {
+        type: "button",
+        sub_type: "quick_reply",
+        index: "1",
+        parameters: [{ type: "payload", payload: "CLAIM_OFFER" }],
+      },
+    ]);
+  });
+
+  it("builds every component together, in header → body → button order", () => {
+    const components = buildTemplateComponents({
+      headerImage: { id: "media-123" },
+      bodyParams: ["Priya", "Diwali Sale"],
+      buttons: [{ type: "quick_reply", index: 0, payload: "CLAIM_OFFER" }],
+    });
+    expect(components.map((c) => c.type)).toEqual(["header", "body", "button"]);
+    expect(components).toEqual([
+      { type: "header", parameters: [{ type: "image", image: { id: "media-123" } }] },
+      {
+        type: "body",
+        parameters: [
+          { type: "text", text: "Priya" },
+          { type: "text", text: "Diwali Sale" },
+        ],
+      },
+      {
+        type: "button",
+        sub_type: "quick_reply",
+        index: "0",
+        parameters: [{ type: "payload", payload: "CLAIM_OFFER" }],
+      },
+    ]);
+  });
+});
+
+describe("sendTemplateMessage — T7 image header", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(neverFetch));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends with no components when neither params nor headerImage nor buttons are given", async () => {
+    let captured: { body: unknown } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = { body: JSON.parse(String(init.body)) };
+        return new Response(JSON.stringify({ messages: [{ id: "wamid.A" }] }), { status: 200 });
+      }),
+    );
+
+    await sendTemplateMessage({
+      phoneNumberId: "test-phone",
+      accessToken: "test-token",
+      to: "1234567890",
+      templateName: "simple_text",
+    });
+
+    expect(captured!.body).toMatchObject({
+      template: { name: "simple_text", language: { code: "en_US" } },
+    });
+    expect((captured!.body as { template: { components?: unknown } }).template.components).toBeUndefined();
+  });
+
+  it("sends the full header + body + button payload for an image-header template", async () => {
+    let captured: { body: unknown } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = { body: JSON.parse(String(init.body)) };
+        return new Response(JSON.stringify({ messages: [{ id: "wamid.B" }] }), { status: 200 });
+      }),
+    );
+
+    const result = await sendTemplateMessage({
+      phoneNumberId: "test-phone",
+      accessToken: "test-token",
+      to: "919876543210",
+      templateName: "offer_image_v1",
+      language: "en_US",
+      params: ["Priya", "Rani Boutique", "Flat 30% off", "31 Dec 2026"],
+      headerImage: { id: "media-999" },
+      buttons: [{ type: "quick_reply", index: 0, payload: "CLAIM_OFFER" }],
+    });
+
+    expect(result).toEqual({ messageId: "wamid.B" });
+    expect(captured!.body).toMatchObject({
+      messaging_product: "whatsapp",
+      to: "919876543210",
+      type: "template",
+      template: {
+        name: "offer_image_v1",
+        language: { code: "en_US" },
+        components: [
+          { type: "header", parameters: [{ type: "image", image: { id: "media-999" } }] },
+          {
+            type: "body",
+            parameters: [
+              { type: "text", text: "Priya" },
+              { type: "text", text: "Rani Boutique" },
+              { type: "text", text: "Flat 30% off" },
+              { type: "text", text: "31 Dec 2026" },
+            ],
+          },
+          {
+            type: "button",
+            sub_type: "quick_reply",
+            index: "0",
+            parameters: [{ type: "payload", payload: "CLAIM_OFFER" }],
+          },
+        ],
+      },
+    });
+  });
+
+  it("still builds a body-only components array for an existing text-template caller (backward compat)", async () => {
+    let captured: { body: unknown } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = { body: JSON.parse(String(init.body)) };
+        return new Response(JSON.stringify({ messages: [{ id: "wamid.C" }] }), { status: 200 });
+      }),
+    );
+
+    await sendTemplateMessage({
+      phoneNumberId: "test-phone",
+      accessToken: "test-token",
+      to: "1234567890",
+      templateName: "legacy_text_template",
+      params: ["only-param"],
+    });
+
+    expect(captured!.body).toMatchObject({
+      template: {
+        name: "legacy_text_template",
+        components: [{ type: "body", parameters: [{ type: "text", text: "only-param" }] }],
+      },
+    });
+  });
+});
+
+describe("uploadMedia", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("posts multipart form data to /{phoneNumberId}/media and returns the media id", async () => {
+    let capturedUrl = "";
+    let capturedForm: FormData | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        capturedUrl = url;
+        capturedForm = init.body as FormData;
+        return new Response(JSON.stringify({ id: "media-abc" }), { status: 200 });
+      }),
+    );
+
+    const result = await uploadMedia({
+      phoneNumberId: "test-phone",
+      accessToken: "test-token",
+      buffer: Buffer.from("fake-image-bytes"),
+      mimeType: "image/jpeg",
+      filename: "header.jpg",
+    });
+
+    expect(result).toEqual({ mediaId: "media-abc" });
+    expect(capturedUrl).toContain("test-phone/media");
+    expect(capturedForm).toBeInstanceOf(FormData);
+    expect(capturedForm!.get("messaging_product")).toBe("whatsapp");
+    expect(capturedForm!.get("type")).toBe("image/jpeg");
+    const file = capturedForm!.get("file") as File;
+    expect(file.name).toBe("header.jpg");
+    expect(file.type).toBe("image/jpeg");
+  });
+
+  it("throws a MetaApiError when Meta rejects the upload", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: { message: "Unsupported file type", code: 100 } }), {
+            status: 400,
+          }),
+      ),
+    );
+
+    await expect(
+      uploadMedia({
+        phoneNumberId: "test-phone",
+        accessToken: "test-token",
+        buffer: Buffer.from("x"),
+        mimeType: "image/jpeg",
+        filename: "header.jpg",
+      }),
+    ).rejects.toThrow(/Unsupported file type/);
   });
 });

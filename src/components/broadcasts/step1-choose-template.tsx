@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { MessageTemplate } from '@/types';
 import { Button } from '@/components/ui/button';
-import { Loader2, FileText, ArrowRight } from 'lucide-react';
+import { Loader2, FileText, ArrowRight, ImageIcon } from 'lucide-react';
 
 const categoryColors: Record<string, string> = {
   Marketing: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
@@ -107,6 +107,15 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
                     <>
                       <span>-</span>
                       <span>{template.status}</span>
+                    </>
+                  )}
+                  {template.header_type === 'image' && (
+                    <>
+                      <span>-</span>
+                      <span className="inline-flex items-center gap-0.5 text-primary">
+                        <ImageIcon className="h-2.5 w-2.5" />
+                        Image header
+                      </span>
                     </>
                   )}
                 </div>

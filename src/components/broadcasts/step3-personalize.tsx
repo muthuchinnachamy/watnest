@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Contact, CustomField, MessageTemplate } from '@/types';
+import { resolveBusinessName } from '@/lib/contacts/consent-settings';
+import { buildPreviewText, SAMPLE_CONTACT, type VariableMapping } from '@/lib/broadcasts/variables';
+import { WhatsAppPreviewBubble } from '@/components/broadcasts/whatsapp-preview-bubble';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -14,12 +17,7 @@ import {
 } from '@/components/ui/select';
 import { ArrowLeft, ArrowRight, Eye, Loader2 } from 'lucide-react';
 
-type VariableType = 'static' | 'field' | 'custom_field';
-
-interface VariableMapping {
-  type: VariableType;
-  value: string;
-}
+type VariableType = VariableMapping['type'];
 
 interface Step3Props {
   template: MessageTemplate;
@@ -31,22 +29,11 @@ interface Step3Props {
 
 const contactFields = [
   { value: 'name', label: 'Contact Name' },
+  { value: 'first_name', label: 'First Name (with fallback)' },
   { value: 'phone', label: 'Phone Number' },
   { value: 'email', label: 'Email Address' },
   { value: 'company', label: 'Company' },
 ];
-
-const SAMPLE_CONTACT: Contact = {
-  id: 'sample',
-  user_id: '',
-  name: 'John Doe',
-  phone: '+1234567890',
-  email: 'john@example.com',
-  company: 'Acme Corp',
-  opt_in_status: 'yes',
-  created_at: new Date().toISOString(),
-  updated_at: new Date().toISOString(),
-};
 
 export function Step3Personalize({
   template,
@@ -62,6 +49,50 @@ export function Step3Personalize({
     Map<string, string>
   >(new Map());
   const [loadingPreview, setLoadingPreview] = useState(true);
+
+  // IMAGE-header convention (T7): {{1}} = contact first name,
+  // {{2}} = business name. Only fills keys the user hasn't already
+  // set — {{3}}/{{4}} (offer text / valid-till date) have no sensible
+  // auto-value and stay for the user to fill via the UI below, same
+  // as any other template's placeholders.
+  useEffect(() => {
+    if (template.header_type !== 'image') return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const userId = session?.user?.id;
+      if (!userId || cancelled) return;
+
+      const patch: Record<string, VariableMapping> = {};
+      if (!variables['1']) {
+        patch['1'] = { type: 'field', value: 'first_name' };
+      }
+      if (!variables['2']) {
+        const { data: config } = await supabase
+          .from('whatsapp_config')
+          .select('user_id, business_name')
+          .eq('user_id', userId)
+          .maybeSingle();
+        if (config && !cancelled) {
+          const businessName = await resolveBusinessName(supabase, config);
+          if (!cancelled) patch['2'] = { type: 'static', value: businessName };
+        }
+      }
+      if (!cancelled && Object.keys(patch).length > 0) {
+        onUpdate({ ...variables, ...patch });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Deliberately NOT depending on `variables`/`onUpdate` — this only
+    // auto-fills once per template load; depending on `variables`
+    // would re-run (and clobber) on every keystroke in the editor below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [template.id, template.header_type]);
 
   // Load user's custom fields + a representative contact for the
   // live preview. Fall back to sample data if no contacts exist yet.
@@ -140,45 +171,16 @@ export function Step3Personalize({
 
   /**
    * Substitute placeholders using the first real contact where
-   * possible. Placeholders keyed by "{{N}}" map to variable key "N".
+   * possible, falling back to SAMPLE_CONTACT. buildPreviewText (and
+   * the per-mapping resolution it uses — resolveVariable) is the same
+   * logic the worker uses to resolve the real send, kept in
+   * src/lib/broadcasts/variables.ts as a single source of truth.
    */
   const previewText = useMemo(() => {
     const contact = firstContact ?? SAMPLE_CONTACT;
-    const customValues = firstContact
-      ? firstContactCustomValues
-      : new Map<string, string>();
-
-    let text = template.body_text;
-    for (const placeholder of placeholders) {
-      const key = placeholder.replace(/^\{\{|\}\}$/g, '');
-      const mapping = variables[key];
-      let replacement = placeholder;
-
-      if (mapping) {
-        if (mapping.type === 'static' && mapping.value) {
-          replacement = mapping.value;
-        } else if (mapping.type === 'field' && mapping.value) {
-          const fieldMap: Record<string, string | undefined> = {
-            name: contact.name,
-            phone: contact.phone,
-            email: contact.email,
-            company: contact.company,
-          };
-          replacement = fieldMap[mapping.value] ?? placeholder;
-        } else if (mapping.type === 'custom_field' && mapping.value) {
-          replacement = customValues.get(mapping.value) || placeholder;
-        }
-      }
-      text = text.replaceAll(placeholder, replacement);
-    }
-    return text;
-  }, [
-    template.body_text,
-    variables,
-    placeholders,
-    firstContact,
-    firstContactCustomValues,
-  ]);
+    const customValues = firstContact ? firstContactCustomValues : new Map<string, string>();
+    return buildPreviewText(template, variables, contact, customValues);
+  }, [template, variables, firstContact, firstContactCustomValues]);
 
   const previewLabel = firstContact
     ? firstContact.name || firstContact.phone
@@ -321,13 +323,7 @@ export function Step3Personalize({
             <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
           )}
         </div>
-        <div className="rounded-lg bg-[#0e1a12] p-3">
-          <div className="ml-auto max-w-[85%] rounded-lg bg-primary/30 px-3 py-2 shadow-sm">
-            <p className="whitespace-pre-wrap text-sm text-primary">
-              {previewText}
-            </p>
-          </div>
-        </div>
+        <WhatsAppPreviewBubble bodyText={previewText} />
       </div>
 
       {unmappedKeys.length > 0 && (
