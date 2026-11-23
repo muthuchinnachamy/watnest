@@ -82,6 +82,48 @@ Key pages:
 - [Architecture](https://wacrm.tech/docs/architecture)
 - [Troubleshooting](https://wacrm.tech/docs/troubleshooting)
 
+## Background jobs (cron)
+
+Three endpoints need to be hit on a schedule by something outside the
+app — this repo doesn't run its own scheduler. All three share one
+secret (`CRON_SECRET` — see `.env.local.example`) sent as the
+`x-cron-secret` header, checked with a constant-time comparison.
+
+| Endpoint | Method | Suggested interval | What it does |
+|---|---|---|---|
+| `/api/whatsapp/broadcast/worker` | `POST` | every 1 minute | Drains queued broadcast recipients at a throttled rate, with retry/backoff. Required if you send any broadcast. |
+| `/api/automations/cron` | `GET` | every 1-5 minutes | Resumes automations paused on a Wait step. Required if any automation uses Wait. |
+| `/api/flows/cron` | `GET` | every 5-60 minutes | Times out abandoned Flow runs. Required if you use Flows with a timeout fallback. |
+
+Pick any one of these to trigger them — they're plain HTTP endpoints,
+so anything that can make a scheduled request works:
+
+**cron-job.org** (free, no infra of your own):
+1. Create a job per endpoint, pointed at
+   `https://your-domain.com/api/whatsapp/broadcast/worker` (etc.).
+2. Set the method (`POST` for the worker, `GET` for the other two).
+3. Add header `x-cron-secret: <your CRON_SECRET>`.
+4. Set the interval from the table above.
+
+**GitHub Actions** (if your code already lives on GitHub), one
+workflow per endpoint, e.g. `.github/workflows/broadcast-worker.yml`:
+```yaml
+on:
+  schedule:
+    - cron: '* * * * *'
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sf -X POST https://your-domain.com/api/whatsapp/broadcast/worker \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}"
+```
+
+**Hostinger cron** (if self-hosting on a Hostinger VPS/Managed
+Node.js plan): add a cron job in hPanel → Advanced → Cron Jobs
+running `curl` the same way, on the same schedule.
+
 ## Stack
 
 - **App** — Next.js 16 (App Router), React 19, TypeScript, Tailwind v4.

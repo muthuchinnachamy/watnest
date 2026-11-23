@@ -61,6 +61,7 @@ export type ActivityKind =
   | 'broadcast'
   | 'automation'
   | 'contact'
+  | 'button_response'
 
 export interface ActivityItem {
   id: string

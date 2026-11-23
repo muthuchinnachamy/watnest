@@ -206,6 +206,13 @@ export interface ConsentSettings {
   qr_already_subscribed_ta?: string;
   standee_headline_en?: string;
   standee_headline_ta?: string;
+  /** Broadcast consent guard (T5) — see migration 017. */
+  broadcast_frequency_cap: number;
+  marketing_rate: number;
+  /** Default worker send rate (msg/s), snapshotted onto new
+   *  broadcasts' rate_per_second at creation (T6). 1-20, default 10.
+   *  See migration 018. */
+  send_rate_per_second: number;
   created_at: string;
   updated_at: string;
 }
@@ -268,8 +275,33 @@ export interface Deal {
   assignee?: Profile;
 }
 
-export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
-export type RecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
+/** 'queued'/'paused'/'cancelled' (T6) — queue-backed worker send.
+ *  See migration 018. */
+export type BroadcastStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'queued'
+  | 'sending'
+  | 'paused'
+  | 'cancelled'
+  | 'sent'
+  | 'failed';
+/** 'skipped_no_consent' (T5) — the send-time guard refused to send
+ *  because the contact's opt_in_status wasn't 'yes' at send time
+ *  (e.g. a mid-broadcast STOP). See migration 017.
+ *  'queued'/'sending'/'cancelled' (T6) — queue-backed worker send,
+ *  claimed via claim_broadcast_recipients(). See migration 018. */
+export type RecipientStatus =
+  | 'pending'
+  | 'queued'
+  | 'sending'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'replied'
+  | 'failed'
+  | 'skipped_no_consent'
+  | 'cancelled';
 
 export interface Broadcast {
   id: string;
@@ -280,7 +312,30 @@ export interface Broadcast {
   template_variables?: Record<string, unknown>;
   audience_filter?: Record<string, unknown>;
   scheduled_at?: string;
+  /** The image chosen in the wizard for an IMAGE-header template,
+   *  uploaded once at broadcast creation (T7) — see migration 019.
+   *  Supabase Storage public URL, kept for preview/history. */
+  header_image_url?: string;
+  /** Meta's media id for the same image, reused for every
+   *  recipient's send (T7). See migration 019. */
+  header_media_id?: string;
+  /** Quick-reply button config (T8) — NULL means no button attached.
+   *  See migration 020 and src/lib/broadcasts/button-actions.ts. */
+  button_action?: ButtonAction;
+  /** claim_offer only — codes are "<prefix>-<4 digits>". */
+  offer_code_prefix?: string;
+  /** claim_offer only — a tap after this time gets a polite
+   *  "offer ended" reply instead of a new code. */
+  action_valid_until?: string;
+  /** Reply template — {name}/{shop}/{code}/{date} placeholders.
+   *  Falls back to a sensible per-action default when unset. */
+  action_reply_en?: string;
+  action_reply_ta?: string;
   status: BroadcastStatus;
+  /** Snapshotted from consent_settings.send_rate_per_second at
+   *  creation (T6) — a later Settings change doesn't retroactively
+   *  move an in-flight broadcast's throttle. 1-20. See migration 018. */
+  rate_per_second: number;
   total_recipients: number;
   sent_count: number;
   delivered_count: number;
@@ -300,6 +355,13 @@ export interface BroadcastRecipient {
    */
   contact_id: string | null;
   status: RecipientStatus;
+  /** When this row becomes claimable — "now" for an immediate send,
+   *  or the retry backoff target. See migration 018. */
+  run_at: string;
+  /** Number of send attempts made so far (bumped on claim). T6. */
+  attempt_count: number;
+  /** Meta's numeric error code/subcode from the last failed attempt. T6. */
+  error_code?: string;
   sent_at?: string;
   delivered_at?: string;
   read_at?: string;
@@ -312,7 +374,35 @@ export interface BroadcastRecipient {
    */
   whatsapp_message_id?: string;
   created_at: string;
+  updated_at: string;
   contact?: Contact;
+}
+
+// ============================================================
+// Button actions (migration 020, T8)
+// ============================================================
+
+export type ButtonAction = 'claim_offer' | 'book_visit' | 'get_details' | 'price_list';
+export type ButtonResponseStatus = 'new' | 'contacted' | 'redeemed' | 'booked' | 'closed';
+
+export interface ButtonResponse {
+  id: string;
+  user_id: string;
+  tenant_id?: string;
+  broadcast_id: string;
+  contact_id: string | null;
+  action: ButtonAction;
+  /** claim_offer only — "<prefix>-<4 digits>", globally unique. */
+  code?: string;
+  responded_at: string;
+  status: ButtonResponseStatus;
+  redeemed_at?: string;
+  redeemed_by?: string;
+  bill_amount?: number;
+  notes?: string;
+  created_at: string;
+  contact?: Contact;
+  broadcast?: Broadcast;
 }
 
 // ============================================================

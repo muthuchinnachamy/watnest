@@ -6,6 +6,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
   Card,
@@ -46,6 +47,9 @@ export function ConsentSettingsPanel() {
   const [qrWelcomeTa, setQrWelcomeTa] = useState('');
   const [qrAlreadySubscribedEn, setQrAlreadySubscribedEn] = useState('');
   const [qrAlreadySubscribedTa, setQrAlreadySubscribedTa] = useState('');
+  const [frequencyCap, setFrequencyCap] = useState('2');
+  const [marketingRate, setMarketingRate] = useState('0.86');
+  const [sendRate, setSendRate] = useState('10');
 
   const fetchSettings = useCallback(
     async (userId: string) => {
@@ -66,6 +70,9 @@ export function ConsentSettingsPanel() {
       setQrWelcomeTa(data?.qr_welcome_ta ?? '');
       setQrAlreadySubscribedEn(data?.qr_already_subscribed_en ?? '');
       setQrAlreadySubscribedTa(data?.qr_already_subscribed_ta ?? '');
+      setFrequencyCap(String(data?.broadcast_frequency_cap ?? 2));
+      setMarketingRate(String(data?.marketing_rate ?? 0.86));
+      setSendRate(String(data?.send_rate_per_second ?? 10));
       setLoading(false);
     },
     [supabase]
@@ -86,6 +93,23 @@ export function ConsentSettingsPanel() {
 
   async function handleSave() {
     if (!user) return;
+
+    const parsedCap = Number.parseInt(frequencyCap, 10);
+    if (!Number.isFinite(parsedCap) || parsedCap < 0) {
+      toast.error('Frequency cap must be a whole number ≥ 0');
+      return;
+    }
+    const parsedRate = Number.parseFloat(marketingRate);
+    if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+      toast.error('Marketing rate must be a number ≥ 0');
+      return;
+    }
+    const parsedSendRate = Number.parseInt(sendRate, 10);
+    if (!Number.isFinite(parsedSendRate) || parsedSendRate < 1 || parsedSendRate > 20) {
+      toast.error('Send rate must be a whole number between 1 and 20');
+      return;
+    }
+
     setSaving(true);
 
     const { error } = await supabase.from('consent_settings').upsert(
@@ -101,6 +125,9 @@ export function ConsentSettingsPanel() {
         qr_welcome_ta: qrWelcomeTa.trim() || null,
         qr_already_subscribed_en: qrAlreadySubscribedEn.trim() || null,
         qr_already_subscribed_ta: qrAlreadySubscribedTa.trim() || null,
+        broadcast_frequency_cap: parsedCap,
+        marketing_rate: parsedRate,
+        send_rate_per_second: parsedSendRate,
       },
       { onConflict: 'user_id' }
     );
@@ -254,6 +281,63 @@ export function ConsentSettingsPanel() {
               placeholder={DEFAULT_QR_REPLIES.qrAlreadySubscribedTa}
               className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 min-h-[60px] text-sm"
             />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="bg-slate-900 border-slate-700 ring-0 ring-transparent">
+        <CardHeader>
+          <CardTitle className="text-white">Broadcast consent guard</CardTitle>
+          <CardDescription className="text-slate-400">
+            Backend-enforced limits for marketing broadcasts — a contact is excluded if
+            pending/opted-out, or if they&apos;ve hit the frequency cap below.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Frequency cap (per 7 days)</Label>
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              value={frequencyCap}
+              onChange={(e) => setFrequencyCap(e.target.value)}
+              className="bg-slate-800 border-slate-700 text-white"
+            />
+            <p className="text-xs text-slate-500">
+              Max marketing broadcasts a contact can receive in a rolling 7 days.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Marketing rate (₹ per message)</Label>
+            <Input
+              type="number"
+              min={0}
+              step={0.01}
+              value={marketingRate}
+              onChange={(e) => setMarketingRate(e.target.value)}
+              className="bg-slate-800 border-slate-700 text-white"
+            />
+            <p className="text-xs text-slate-500">
+              Used for the approx. cost estimate on the broadcast review step (excl. GST).
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-slate-300">Send rate (messages/second)</Label>
+            <Input
+              type="number"
+              min={1}
+              max={20}
+              step={1}
+              value={sendRate}
+              onChange={(e) => setSendRate(e.target.value)}
+              className="bg-slate-800 border-slate-700 text-white"
+            />
+            <p className="text-xs text-slate-500">
+              How fast the background worker sends a broadcast. 1-20, snapshotted onto each new
+              broadcast at creation time — changing this later doesn&apos;t affect one already
+              queued or sending.
+            </p>
           </div>
         </CardContent>
       </Card>

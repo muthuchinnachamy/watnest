@@ -11,6 +11,8 @@ import { resolveConsentSettings, resolveBusinessName } from '@/lib/contacts/cons
 import { handleConsentKeywordMessage } from '@/lib/contacts/consent-webhook'
 import { matchQrOptIn } from '@/lib/contacts/qr-optin'
 import { handleQrOptInMessage } from '@/lib/contacts/qr-optin-webhook'
+import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
+import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
 
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -38,6 +40,15 @@ interface WhatsAppMessage {
   sticker?: { id: string; mime_type: string }
   location?: { latitude: number; longitude: number; name?: string; address?: string }
   reaction?: { message_id: string; emoji: string }
+  /**
+   * Set when the customer taps a quick-reply button on a TEMPLATE
+   * message we sent (type `'button'`) — distinct from `interactive`
+   * below, which only fires for an interactive (Flows) message.
+   * `payload` is whatever we put on the button at send time; for a
+   * broadcast's button action (T8) that's `BTN:<action>:<broadcastId>`
+   * (see src/lib/broadcasts/button-actions.ts).
+   */
+  button?: { payload: string; text: string }
   /**
    * Set when the customer taps a button or list row on an interactive
    * message we sent. `button_reply.id` / `list_reply.id` is whatever id
@@ -563,7 +574,9 @@ async function processMessage(
     ? message.type
     : message.type === 'sticker'
       ? 'image'   // stickers are images
-      : 'text'    // reaction, unknown → text fallback
+      : message.type === 'button'
+        ? 'interactive'   // same semantic as an interactive button tap (T8)
+        : 'text'    // reaction, unknown → text fallback
 
   // Determine whether this is the contact's very first inbound message
   // BEFORE we insert, so the count is accurate. Covers the case where
@@ -635,6 +648,46 @@ async function processMessage(
   // so the broadcast's `replied_count` advances (via the aggregate
   // trigger installed in migration 003).
   await flagBroadcastReplyIfAny(userId, contactRecord.id)
+
+  // ============================================================
+  // Quick-reply button actions on broadcasts (T8) — "Claim offer" /
+  // "Book site visit" / "Get details" / "Send price list". Checked
+  // before the consent-keyword block for the same reason reactions
+  // are: a button payload like "BTN:claim_offer:<uuid>" is a
+  // structured id, not customer-typed text, and must never be
+  // misread as a STOP/START keyword or a flow-menu reply. Also why
+  // this returns unconditionally once `handled` — a button tap isn't
+  // a fresh trigger for automations/flows to additionally process.
+  // ============================================================
+  if (message.type === 'button' && message.button?.payload) {
+    // Language is detected from the contact's last customer-typed
+    // message, not the button tap itself — the tap has no free text
+    // of its own, only the button's (template-fixed) label.
+    const { data: lastCustomerMsg } = await supabaseAdmin()
+      .from('messages')
+      .select('content_text')
+      .eq('conversation_id', conversation.id)
+      .eq('sender_type', 'customer')
+      .neq('id', inserted.id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    const lang = detectReplyLanguage(lastCustomerMsg?.content_text ?? '')
+    const businessName = await resolveBusinessName(supabaseAdmin(), config)
+
+    const result = await handleButtonTap({
+      db: supabaseAdmin(),
+      userId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      contact: contactRecord,
+      businessName,
+      payload: message.button.payload,
+      lang,
+    })
+    if (result.handled) return
+    // else: a malformed/foreign payload — fall through to normal handling.
+  }
 
   // ============================================================
   // Built-in consent keywords (STOP/START, English + Tamil) + QR
@@ -906,6 +959,18 @@ async function parseMessageContent(
 
     case 'reaction':
       return { ...empty, contentText: message.reaction?.emoji || null }
+
+    case 'button':
+      // Quick-reply tap on a template message (T8) — reuses
+      // interactiveReplyId for the payload, same generic "stable id
+      // of whatever reply affordance was tapped" meaning it already
+      // has for the `interactive` case below, just a different Meta
+      // wire shape. The actual button-action handling (consuming
+      // this payload) happens in processMessage, before any flow/
+      // automation dispatch.
+      return message.button
+        ? { ...empty, contentText: message.button.text || null, interactiveReplyId: message.button.payload }
+        : { ...empty, contentText: '[Button tap]' }
 
     case 'interactive': {
       // The customer tapped a reply button or a list row on a message

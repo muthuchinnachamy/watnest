@@ -1,4 +1,4 @@
-import { sendTextMessage, sendTemplateMessage } from '@/lib/whatsapp/meta-api'
+import { sendTextMessage, sendTemplateMessage, sendImageMessage } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
   sanitizePhoneForMeta,
@@ -35,6 +35,15 @@ interface SendTemplateArgs {
   params?: string[]
 }
 
+interface SendImageArgs {
+  userId: string
+  conversationId: string
+  contactId: string
+  /** Public HTTPS link — e.g. a broadcast's header_image_url (T8). */
+  imageUrl: string
+  caption?: string
+}
+
 export async function engineSendText(args: SendTextArgs): Promise<{ whatsapp_message_id: string }> {
   return sendViaMeta({ ...args, kind: 'text' })
 }
@@ -45,9 +54,16 @@ export async function engineSendTemplate(
   return sendViaMeta({ ...args, kind: 'template' })
 }
 
+export async function engineSendImage(
+  args: SendImageArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  return sendViaMeta({ ...args, kind: 'image' })
+}
+
 type SendInput =
   | (SendTextArgs & { kind: 'text' })
   | (SendTemplateArgs & { kind: 'template' })
+  | (SendImageArgs & { kind: 'image' })
 
 async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
@@ -98,6 +114,16 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       })
       return r.messageId
     }
+    if (input.kind === 'image') {
+      const r = await sendImageMessage({
+        phoneNumberId: config.phone_number_id,
+        accessToken,
+        to: phone,
+        image: { link: input.imageUrl },
+        caption: input.caption,
+      })
+      return r.messageId
+    }
     const r = await sendTextMessage({
       phoneNumberId: config.phone_number_id,
       accessToken,
@@ -135,15 +161,17 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // Persist the sent message so it appears in the inbox with a real
   // Meta message id. sender_type='bot' distinguishes automation sends
   // from manual agent sends.
-  const content_type = input.kind === 'template' ? 'template' : 'text'
-  const content_text = input.kind === 'text' ? input.text : null
+  const content_type = input.kind === 'template' ? 'template' : input.kind === 'image' ? 'image' : 'text'
+  const content_text = input.kind === 'text' ? input.text : input.kind === 'image' ? input.caption ?? null : null
   const template_name = input.kind === 'template' ? input.templateName : null
+  const media_url = input.kind === 'image' ? input.imageUrl : null
 
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: input.conversationId,
     sender_type: 'bot',
     content_type,
     content_text,
+    media_url,
     template_name,
     message_id: waMessageId,
     status: 'sent',
@@ -158,7 +186,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     .from('conversations')
     .update({
       last_message_text:
-        input.kind === 'template' ? `[template:${input.templateName}]` : input.text,
+        input.kind === 'template'
+          ? `[template:${input.templateName}]`
+          : input.kind === 'image'
+            ? input.caption || '[image]'
+            : input.text,
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })

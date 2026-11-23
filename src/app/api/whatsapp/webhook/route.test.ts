@@ -23,6 +23,12 @@ const state = vi.hoisted(() => ({
   // Tracks whether findOrCreateTag's insert path has run for this test
   // — the fake "tags" table below has no real rows, just this flag.
   tagCreated: false,
+  // T8 — content_text of the contact's most recent customer-sent
+  // message, read by the webhook's button-tap language detection.
+  // Doubles as the `messages` table's canned `data` payload; the
+  // prior-inbound-count check on the same table reads `.count`
+  // instead, off the same canned object (see the "messages" case).
+  lastCustomerMessageText: null as string | null,
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
@@ -32,6 +38,9 @@ const dispatchInboundToFlowsMock = vi.hoisted(() =>
 const engineSendTextMock = vi.hoisted(() =>
   vi.fn(async () => ({ whatsapp_message_id: "wamid.CONFIRMATION" })),
 );
+const handleButtonTapMock = vi.hoisted(() =>
+  vi.fn(async (): Promise<{ handled: boolean; action?: string }> => ({ handled: false })),
+);
 
 vi.mock("@/lib/automations/engine", () => ({
   runAutomationsForTrigger: runAutomationsForTriggerMock,
@@ -39,6 +48,10 @@ vi.mock("@/lib/automations/engine", () => ({
 
 vi.mock("@/lib/flows/engine", () => ({
   dispatchInboundToFlows: dispatchInboundToFlowsMock,
+}));
+
+vi.mock("@/lib/broadcasts/handle-button-tap", () => ({
+  handleButtonTap: handleButtonTapMock,
 }));
 
 // The consent-keyword confirmation send (src/lib/contacts/consent-webhook.ts)
@@ -62,6 +75,7 @@ vi.mock("@/lib/whatsapp/encryption", () => ({
 interface Chainable {
   select: (...args: unknown[]) => Chainable;
   eq: (...args: unknown[]) => Chainable;
+  neq: (...args: unknown[]) => Chainable;
   in: (...args: unknown[]) => Chainable;
   order: (...args: unknown[]) => Chainable;
   limit: (...args: unknown[]) => Chainable;
@@ -87,6 +101,7 @@ function chainable(result: unknown): Chainable {
   const obj: Chainable = {
     select: () => obj,
     eq: () => obj,
+    neq: () => obj,
     in: () => obj,
     order: () => obj,
     limit: () => obj,
@@ -131,10 +146,18 @@ vi.mock("@supabase/supabase-js", () => ({
         case "conversations":
           return chainable({ data: CONVERSATION_ROW, error: null });
         case "messages":
-          // Only query touching `messages` left in the hot path is the
-          // prior-inbound-count check; the actual insert now goes
-          // through rpc('insert_inbound_message', ...) below.
-          return chainable({ count: 0, error: null });
+          // Two different shapes read off this one canned object: the
+          // prior-inbound-count check reads `.count`; the T8 button-tap
+          // language-detection lookup reads `.data` (as a single row,
+          // since that call chains .maybeSingle()). Both coexist here
+          // since each call site only destructures the field it wants.
+          return chainable({
+            count: 0,
+            data: state.lastCustomerMessageText
+              ? { content_text: state.lastCustomerMessageText }
+              : null,
+            error: null,
+          });
         case "webhook_events":
           return chainable({ error: null });
         case "broadcast_recipients":
@@ -156,6 +179,7 @@ vi.mock("@supabase/supabase-js", () => ({
           const tagObj: Chainable = {
             select: () => tagObj,
             eq: () => tagObj,
+            neq: () => tagObj,
             in: () => tagObj,
             order: () => tagObj,
             limit: () => tagObj,
@@ -246,6 +270,103 @@ function makeWebhookPayload(messageId: string, text = "Hi there") {
     ],
   };
 }
+
+function makeButtonWebhookPayload(messageId: string, payload: string, buttonText = "Claim offer") {
+  return {
+    entry: [
+      {
+        id: "waba-1",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: {
+                display_phone_number: "919876543210",
+                phone_number_id: "pnid-1",
+              },
+              contacts: [
+                { profile: { name: "Test Customer" }, wa_id: "919876543210" },
+              ],
+              messages: [
+                {
+                  id: messageId,
+                  from: "919876543210",
+                  timestamp: String(Math.floor(Date.now() / 1000)),
+                  type: "button",
+                  button: { payload, text: buttonText },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe("processWebhook — T8 button-action dispatch", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.insertCount = 0;
+    state.contact.opt_in_status = "pending";
+    state.lastCustomerMessageText = null;
+    handleButtonTapMock.mockReset();
+    handleButtonTapMock.mockResolvedValue({ handled: false });
+  });
+
+  it("dispatches a BTN: payload to handleButtonTap and short-circuits before flows/automations when handled", async () => {
+    handleButtonTapMock.mockResolvedValue({ handled: true, action: "claim_offer" });
+
+    await processWebhook(makeButtonWebhookPayload("wamid.BTN_1", "BTN:claim_offer:broadcast-1"));
+
+    expect(handleButtonTapMock).toHaveBeenCalledTimes(1);
+    expect(handleButtonTapMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "user-1",
+        contactId: "11111111-1111-4111-8111-111111111111",
+        conversationId: "conversation-1",
+        payload: "BTN:claim_offer:broadcast-1",
+      }),
+    );
+    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+  });
+
+  it("falls through to normal flow/automation dispatch when handleButtonTap reports handled:false", async () => {
+    handleButtonTapMock.mockResolvedValue({ handled: false });
+
+    await processWebhook(makeButtonWebhookPayload("wamid.BTN_2", "not-ours"));
+
+    expect(handleButtonTapMock).toHaveBeenCalledTimes(1);
+    expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("detects Tamil from the contact's last customer message, not the button's own (English) label", async () => {
+    state.lastCustomerMessageText = "விலை என்ன?";
+
+    await processWebhook(makeButtonWebhookPayload("wamid.BTN_TA", "BTN:get_details:broadcast-1", "Get details"));
+
+    expect(handleButtonTapMock).toHaveBeenCalledWith(expect.objectContaining({ lang: "ta" }));
+  });
+
+  it("defaults to English when there is no prior customer message", async () => {
+    state.lastCustomerMessageText = null;
+
+    await processWebhook(makeButtonWebhookPayload("wamid.BTN_EN", "BTN:get_details:broadcast-1"));
+
+    expect(handleButtonTapMock).toHaveBeenCalledWith(expect.objectContaining({ lang: "en" }));
+  });
+
+  it("a replayed button-tap delivery never calls handleButtonTap twice", async () => {
+    const payload = makeButtonWebhookPayload("wamid.BTN_REPLAY", "BTN:claim_offer:broadcast-1");
+
+    await processWebhook(payload);
+    await processWebhook(payload);
+
+    expect(handleButtonTapMock).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("processWebhook replay idempotency", () => {
   beforeEach(() => {

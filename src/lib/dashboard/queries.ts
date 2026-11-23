@@ -310,7 +310,7 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
   // Pull ~10 from each source (plenty of headroom after merge-sort),
   // then interleave by timestamp. The individual per-table limits
   // keep the payload small; the final limit is enforced after sort.
-  const [msgs, contacts, deals, broadcasts, autoLogs] = await Promise.all([
+  const [msgs, contacts, deals, broadcasts, autoLogs, buttonResponses] = await Promise.all([
     db
       .from('messages')
       .select('id, content_text, sender_type, created_at, conversation_id, conversations(contact_id, contacts(name, phone))')
@@ -336,6 +336,11 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
       .from('automation_logs')
       .select('id, trigger_event, status, created_at, automation:automations(name), contact:contacts(name, phone)')
       .order('created_at', { ascending: false })
+      .limit(10),
+    db
+      .from('button_responses')
+      .select('id, action, code, responded_at, contact:contacts(name, phone), broadcast:broadcasts(name)')
+      .order('responded_at', { ascending: false })
       .limit(10),
   ])
 
@@ -430,6 +435,35 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
       kind: 'automation',
       text: `Automation "${autoName}" ${l.status === 'failed' ? 'failed for' : 'triggered for'} ${who}`,
       at: l.created_at,
+    })
+  }
+
+  const ACTION_LABELS: Record<string, string> = {
+    claim_offer: 'claimed the offer',
+    book_visit: 'booked a site visit',
+    get_details: 'asked for details',
+    price_list: 'asked for the price list',
+  }
+
+  for (const r of (buttonResponses.data ?? []) as unknown as Array<{
+    id: string
+    action: string
+    code: string | null
+    responded_at: string
+    contact: { name: string | null; phone: string }[] | { name: string | null; phone: string } | null
+    broadcast: { name: string }[] | { name: string } | null
+  }>) {
+    const contact = Array.isArray(r.contact) ? r.contact[0] : r.contact
+    const broadcast = Array.isArray(r.broadcast) ? r.broadcast[0] : r.broadcast
+    const who = contact?.name || contact?.phone || 'Someone'
+    const actionLabel = ACTION_LABELS[r.action] ?? 'responded'
+    const codeSuffix = r.code ? ` (${r.code})` : ''
+    items.push({
+      id: `button-response-${r.id}`,
+      kind: 'button_response',
+      text: `${who} ${actionLabel}${codeSuffix}${broadcast?.name ? ` on "${broadcast.name}"` : ''}`,
+      at: r.responded_at,
+      href: '/responses',
     })
   }
 
