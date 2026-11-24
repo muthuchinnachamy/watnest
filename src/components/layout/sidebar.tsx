@@ -20,6 +20,7 @@ import {
   X,
   Ticket,
   MousePointerClick,
+  ShieldCheck,
 } from "lucide-react";
 import {
   Avatar,
@@ -71,6 +72,13 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { profile, signOut } = useAuth();
   const totalUnread = useTotalUnread();
+
+  // Platform-admin-only cross-business view (migration 024) — never
+  // shown to a regular shop-owner account.
+  const items: NavItem[] =
+    profile?.role === "admin"
+      ? [...navItems, { href: "/admin/businesses", label: "Admin", icon: ShieldCheck }]
+      : navItems;
 
   // Close the drawer when route changes — users opened it to navigate,
   // so once they pick a destination the drawer should get out of the way.
@@ -148,7 +156,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {navItems.map((item) => {
+            {items.map((item) => {
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));
