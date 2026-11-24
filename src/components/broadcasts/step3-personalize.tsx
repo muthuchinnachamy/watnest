@@ -71,13 +71,17 @@ export function Step3Personalize({
         patch['1'] = { type: 'field', value: 'first_name' };
       }
       if (!variables['2']) {
-        const { data: config } = await supabase
-          .from('whatsapp_config')
-          .select('user_id, business_name')
+        // Phase 1 — business_name moved from whatsapp_config to
+        // businesses.name; both tables' RLS already let a member read
+        // their own business's row directly (no service-role needed
+        // here, unlike a token read).
+        const { data: membership } = await supabase
+          .from('business_users')
+          .select('business_id')
           .eq('user_id', userId)
           .maybeSingle();
-        if (config && !cancelled) {
-          const businessName = await resolveBusinessName(supabase, config);
+        if (membership && !cancelled) {
+          const businessName = await resolveBusinessName(supabase, { business_id: membership.business_id });
           if (!cancelled) patch['2'] = { type: 'static', value: businessName };
         }
       }

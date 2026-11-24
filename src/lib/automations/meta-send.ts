@@ -1,6 +1,6 @@
 import { sendTextMessage, sendTemplateMessage, sendImageMessage, sendVideoMessage } from '@/lib/whatsapp/meta-api'
 import { sendTemplateWithFallbacks } from '@/lib/broadcasts/template-send'
-import { decrypt } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -108,16 +108,12 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('user_id', input.userId)
-    .single()
-  if (configErr || !config) {
-    throw new Error('WhatsApp not configured for this account')
-  }
-
-  const accessToken = decrypt(config.access_token)
+  // Phase 1 — never a direct whatsapp_config lookup here; a business
+  // can own multiple WhatsApp numbers, so this is the only place a
+  // token is resolved (see src/lib/whatsapp/account-resolver.ts).
+  const businessId = await getBusinessIdForUser(db, input.userId)
+  const client = await getWhatsAppClient(db, { businessId })
+  const accessToken = client.token
 
   const attempt = async (phone: string): Promise<string> => {
     if (input.kind === 'template') {
@@ -125,7 +121,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       // language has no approved template variant.
       const r = await sendTemplateWithFallbacks(
         {
-          phoneNumberId: config.phone_number_id,
+          phoneNumberId: client.phoneNumberId,
           accessToken,
           to: phone,
           templateName: input.templateName,
@@ -138,7 +134,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     }
     if (input.kind === 'image') {
       const r = await sendImageMessage({
-        phoneNumberId: config.phone_number_id,
+        phoneNumberId: client.phoneNumberId,
         accessToken,
         to: phone,
         image: { link: input.imageUrl },
@@ -148,7 +144,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     }
     if (input.kind === 'video') {
       const r = await sendVideoMessage({
-        phoneNumberId: config.phone_number_id,
+        phoneNumberId: client.phoneNumberId,
         accessToken,
         to: phone,
         video: input.video,
@@ -157,7 +153,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       return r.messageId
     }
     const r = await sendTextMessage({
-      phoneNumberId: config.phone_number_id,
+      phoneNumberId: client.phoneNumberId,
       accessToken,
       to: phone,
       text: input.text,

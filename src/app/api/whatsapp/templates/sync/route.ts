@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { decrypt } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 
 /**
  * Sync message templates from Meta → local message_templates table.
@@ -96,14 +97,19 @@ export async function POST() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    // whatsapp_config holds waba_id + encrypted access_token.
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('user_id', user.id)
-      .single()
-
-    if (configError || !config) {
+    // Phase 1 — never a direct whatsapp_config lookup here; resolve
+    // through account-resolver.ts (the only place a token is read),
+    // using the service-role client since the token columns are
+    // REVOKEd from the authenticated role (migration 023).
+    const admin = supabaseAdmin()
+    let accessToken: string
+    let wabaId: string | null
+    try {
+      const businessId = await getBusinessIdForUser(admin, user.id)
+      const client = await getWhatsAppClient(admin, { businessId })
+      accessToken = client.token
+      wabaId = client.wabaId
+    } catch {
       return NextResponse.json(
         {
           error:
@@ -113,7 +119,7 @@ export async function POST() {
       )
     }
 
-    if (!config.waba_id) {
+    if (!wabaId) {
       return NextResponse.json(
         {
           error:
@@ -123,8 +129,6 @@ export async function POST() {
       )
     }
 
-    const accessToken = decrypt(config.access_token)
-
     // Paginate through every template Meta has for this WABA. Meta
     // returns at most 100 per page; `paging.next` is a full URL. Cap
     // at 20 pages (2k templates) as a safety against infinite loops
@@ -132,7 +136,7 @@ export async function POST() {
     const metaTemplates: MetaTemplate[] = []
     let nextUrl:
       | string
-      | null = `${META_API_BASE}/${config.waba_id}/message_templates?limit=100&fields=id,name,language,status,category,components`
+      | null = `${META_API_BASE}/${wabaId}/message_templates?limit=100&fields=id,name,language,status,category,components`
     const PAGE_CAP = 20
     let pageCount = 0
 
@@ -174,6 +178,10 @@ export async function POST() {
 
       const row = {
         user_id: user.id,
+        // Templates are approved per-WABA in Meta — every phone number
+        // under this WABA shares this same catalog, so a future second
+        // account on a different WABA can't cross-contaminate these rows.
+        waba_id: wabaId,
         name: t.name,
         category: normalizeCategory(t.category),
         language: t.language,
@@ -189,6 +197,7 @@ export async function POST() {
         .from('message_templates')
         .select('id')
         .eq('user_id', user.id)
+        .eq('waba_id', wabaId)
         .eq('name', t.name)
         .eq('language', t.language)
         .maybeSingle()

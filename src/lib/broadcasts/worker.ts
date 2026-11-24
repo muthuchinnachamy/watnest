@@ -13,7 +13,7 @@ import {
 } from '@/lib/whatsapp/meta-api';
 import { sendTemplateWithFallbacks } from './template-send';
 import { buildButtonPayload } from './button-actions';
-import { decrypt } from '@/lib/whatsapp/encryption';
+import { getWhatsAppClient, type WhatsAppClient } from '@/lib/whatsapp/account-resolver';
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -82,7 +82,6 @@ export interface WorkerDeps {
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
   send?: SendFn;
-  decrypt?: (ciphertext: string) => string;
   reuploadHeaderImage?: ReuploadHeaderImageFn;
   /** Rows claimed per `claim_broadcast_recipients` call. */
   batchSize?: number;
@@ -101,12 +100,6 @@ export interface WorkerCycleSummary {
   failed: number;
   skippedNoConsent: number;
   reaped: number;
-}
-
-interface WhatsappConfigRow {
-  user_id: string;
-  phone_number_id: string;
-  access_token: string;
 }
 
 function emptySummary(): WorkerCycleSummary {
@@ -134,9 +127,9 @@ async function processClaimedRow(
   row: BroadcastRecipient,
   broadcast: Broadcast,
   contact: Contact | undefined,
-  config: WhatsappConfigRow | undefined,
+  client: WhatsAppClient | undefined,
   customValues: CustomValueIndex,
-  deps: Required<Pick<WorkerDeps, 'now' | 'send' | 'decrypt' | 'reuploadHeaderImage'>>,
+  deps: Required<Pick<WorkerDeps, 'now' | 'send' | 'reuploadHeaderImage'>>,
 ): Promise<keyof Omit<WorkerCycleSummary, 'claimedTotal' | 'reaped'>> {
   if (!contact || contact.user_id !== broadcast.user_id || contact.opt_in_status !== 'yes') {
     await db
@@ -155,7 +148,7 @@ async function processClaimedRow(
     return 'failed';
   }
 
-  if (!config) {
+  if (!client) {
     await db
       .from('broadcast_recipients')
       .update({ status: 'failed', error_message: 'WhatsApp not configured for this account' })
@@ -175,10 +168,10 @@ async function processClaimedRow(
 
   for (const variant of variants) {
     try {
-      const accessToken = deps.decrypt(config.access_token);
+      const accessToken = client.token;
       const result = await sendTemplateWithFallbacks(
         {
-          phoneNumberId: config.phone_number_id,
+          phoneNumberId: client.phoneNumberId,
           accessToken,
           to: variant,
           templateName: broadcast.template_name,
@@ -192,7 +185,7 @@ async function processClaimedRow(
         {
           send: deps.send,
           reuploadHeaderImage: broadcast.header_media_id
-            ? () => deps.reuploadHeaderImage(db, broadcast, config.phone_number_id, accessToken)
+            ? () => deps.reuploadHeaderImage(db, broadcast, client.phoneNumberId, accessToken)
             : undefined,
         },
       );
@@ -281,7 +274,6 @@ export async function runWorkerCycle(
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const send: SendFn = deps.send ?? sendTemplateMessage;
   const reuploadHeaderImage: ReuploadHeaderImageFn = deps.reuploadHeaderImage ?? defaultReuploadHeaderImage;
-  const decryptFn = deps.decrypt ?? decrypt;
   const batchSize = deps.batchSize ?? 50;
   const timeBudgetMs = deps.timeBudgetMs ?? 50_000;
   const staleMinutes = deps.staleMinutes ?? 5;
@@ -336,13 +328,35 @@ export async function runWorkerCycle(
       (contactRows ?? []).map((c) => [c.id as string, c as Contact]),
     );
 
+    // Phase 1 — never a direct whatsapp_config lookup here; a business
+    // can own multiple WhatsApp numbers. Batches by distinct business
+    // (not per-recipient) through getWhatsAppClient, the only place a
+    // token is resolved — the number of active businesses sending in
+    // one cron tick is small even at scale, unlike the recipient count.
     const userIds = [...new Set([...broadcasts.values()].map((b) => b.user_id))];
-    const { data: configRows } =
+    const { data: buRows } =
       userIds.length > 0
-        ? await db.from('whatsapp_config').select('user_id, phone_number_id, access_token').in('user_id', userIds)
+        ? await db.from('business_users').select('user_id, business_id').in('user_id', userIds)
         : { data: [] };
-    const configs = new Map<string, WhatsappConfigRow>(
-      (configRows ?? []).map((c) => [c.user_id as string, c as WhatsappConfigRow]),
+    const businessIdByUserId = new Map<string, string>();
+    for (const row of buRows ?? []) {
+      const uid = row.user_id as string;
+      if (!businessIdByUserId.has(uid)) businessIdByUserId.set(uid, row.business_id as string);
+    }
+
+    const uniqueBusinessIds = [...new Set(businessIdByUserId.values())];
+    const clients = new Map<string, WhatsAppClient>();
+    await Promise.all(
+      uniqueBusinessIds.map(async (businessId) => {
+        try {
+          clients.set(businessId, await getWhatsAppClient(db, { businessId }));
+        } catch (err) {
+          console.error(
+            `[worker] failed to resolve WhatsApp client for business ${businessId}:`,
+            err instanceof Error ? err.message : err,
+          );
+        }
+      }),
     );
 
     const customValues = await fetchCustomValueIndex(db, contactIds);
@@ -361,7 +375,8 @@ export async function runWorkerCycle(
 
       const rate = Math.min(20, Math.max(1, broadcast.rate_per_second || 10));
       const minIntervalMs = 1000 / rate;
-      const config = configs.get(broadcast.user_id);
+      const businessId = businessIdByUserId.get(broadcast.user_id);
+      const client = businessId ? clients.get(businessId) : undefined;
 
       for (const row of rows) {
         // Checked per-row, not just between claim batches — a single
@@ -380,10 +395,9 @@ export async function runWorkerCycle(
         nextAllowedAt.set(broadcastId, sendTime + minIntervalMs);
 
         const contact = row.contact_id ? contacts.get(row.contact_id) : undefined;
-        const outcome = await processClaimedRow(db, row, broadcast, contact, config, customValues, {
+        const outcome = await processClaimedRow(db, row, broadcast, contact, client, customValues, {
           now,
           send,
-          decrypt: decryptFn,
           reuploadHeaderImage,
         });
         summary[outcome] += 1;

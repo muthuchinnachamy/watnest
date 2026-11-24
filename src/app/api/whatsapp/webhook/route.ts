@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
 import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
@@ -231,6 +232,83 @@ export async function POST(request: Request) {
   return NextResponse.json({ status: 'received' }, { status: 200 })
 }
 
+/**
+ * Resolves the business + owning user + live Meta token for an
+ * inbound phone_number_id (Phase 1 — migration 023's whatsapp_accounts,
+ * never the old single-row whatsapp_config). Returns null when the
+ * number isn't routed to any account — the caller must park the raw
+ * event in webhook_events rather than drop it (see recordUnroutedEvent).
+ *
+ * contacts/conversations stay user_id-scoped (explicit non-goal of
+ * the Phase 1 migration), so this still needs a concrete user_id to
+ * create rows under — the business's owner is the deterministic
+ * choice for that, distinct from the token/account resolution itself.
+ */
+async function resolveBusinessForPhoneNumber(
+  phoneNumberId: string,
+): Promise<{ businessId: string; userId: string; accessToken: string } | null> {
+  const { data: account } = await supabaseAdmin()
+    .from('whatsapp_accounts')
+    .select('business_id')
+    .eq('phone_number_id', phoneNumberId)
+    .maybeSingle()
+  if (!account) return null
+
+  const { data: owner } = await supabaseAdmin()
+    .from('business_users')
+    .select('user_id')
+    .eq('business_id', account.business_id)
+    .eq('role', 'owner')
+    .limit(1)
+    .maybeSingle()
+  if (!owner) return null
+
+  try {
+    const client = await getWhatsAppClient(supabaseAdmin(), { phoneNumberId })
+    return { businessId: account.business_id, userId: owner.user_id, accessToken: client.token }
+  } catch (err) {
+    console.error(
+      '[webhook] account routed but token resolution failed:',
+      err instanceof Error ? err.message : err,
+    )
+    return null
+  }
+}
+
+/**
+ * "Never drop events silently" (Phase 1 requirement) — an inbound
+ * event for a phone_number_id with no matching whatsapp_accounts row
+ * gets parked here (status='unrouted', full payload preserved in
+ * raw_payload) instead of the old silent `continue`. Upserts by
+ * provider_event_id so a Meta redelivery doesn't create a duplicate
+ * parked row.
+ */
+async function recordUnroutedEvent(
+  phoneNumberId: string,
+  providerEventId: string | undefined,
+  rawPayload: unknown,
+): Promise<void> {
+  const eventId = providerEventId ?? `unrouted:${phoneNumberId}:${Date.now()}`
+  console.warn('[webhook] unrouted phone_number_id — event parked, not dropped:', phoneNumberId, eventId)
+  try {
+    const { error } = await supabaseAdmin()
+      .from('webhook_events')
+      .upsert(
+        {
+          user_id: null,
+          provider_event_id: eventId,
+          status: 'unrouted',
+          raw_payload: rawPayload,
+          processed_at: new Date().toISOString(),
+        },
+        { onConflict: 'provider_event_id' },
+      )
+    if (error) console.error('[webhook] failed to park unrouted event:', error.message)
+  } catch (err) {
+    console.error('[webhook] recordUnroutedEvent threw:', err instanceof Error ? err.message : err)
+  }
+}
+
 // Exported for tests (src/app/api/whatsapp/webhook/route.test.ts) — Next.js
 // only looks for the GET/POST exports above, so this extra export has no
 // effect on the deployed route.
@@ -240,10 +318,16 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
   for (const entry of body.entry) {
     for (const change of entry.changes) {
       const value = change.value
+      const phoneNumberId = value.metadata.phone_number_id
+      const routed = await resolveBusinessForPhoneNumber(phoneNumberId)
 
       // Handle status updates
       if (value.statuses) {
         for (const status of value.statuses) {
+          if (!routed) {
+            await recordUnroutedEvent(phoneNumberId, status.id, { statuses: [status] })
+            continue
+          }
           await handleStatusUpdate(status)
         }
       }
@@ -251,21 +335,14 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       // Handle incoming messages
       if (!value.messages || !value.contacts) continue
 
-      const phoneNumberId = value.metadata.phone_number_id
-
-      // Find user's config by phone_number_id
-      const { data: config, error: configError } = await supabaseAdmin()
-        .from('whatsapp_config')
-        .select('*')
-        .eq('phone_number_id', phoneNumberId)
-        .single()
-
-      if (configError || !config) {
-        console.error('No config found for phone_number_id:', phoneNumberId)
+      if (!routed) {
+        for (const message of value.messages) {
+          await recordUnroutedEvent(phoneNumberId, message.id, { messages: [message], contacts: value.contacts })
+        }
         continue
       }
 
-      const decryptedAccessToken = decrypt(config.access_token)
+      const config = { user_id: routed.userId, business_id: routed.businessId, phone_number_id: phoneNumberId }
 
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]
@@ -275,7 +352,7 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           message,
           contact,
           config,
-          decryptedAccessToken
+          routed.accessToken
         )
       }
     }
@@ -535,7 +612,7 @@ async function logWebhookEvent(
 async function processMessage(
   message: WhatsAppMessage,
   contact: { profile: { name: string }; wa_id: string },
-  config: { user_id: string; business_name?: string | null; phone_number_id: string },
+  config: { user_id: string; business_id: string; phone_number_id: string },
   accessToken: string
 ) {
   const userId = config.user_id
@@ -773,6 +850,7 @@ async function processMessage(
       const greetingResult = await handleGreetingMessage({
         db: supabaseAdmin(),
         userId,
+        phoneNumberId: config.phone_number_id,
         contactId: contactRecord.id,
         conversationId: conversation.id,
         contact: contactRecord,
@@ -808,6 +886,7 @@ async function processMessage(
     const greetingResult = await handleGreetingMessage({
       db: supabaseAdmin(),
       userId,
+      phoneNumberId: config.phone_number_id,
       contactId: contactRecord.id,
       conversationId: conversation.id,
       contact: contactRecord,

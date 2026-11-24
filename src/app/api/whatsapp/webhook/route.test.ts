@@ -29,6 +29,16 @@ const state = vi.hoisted(() => ({
   // prior-inbound-count check on the same table reads `.count`
   // instead, off the same canned object (see the "messages" case).
   lastCustomerMessageText: null as string | null,
+  // Phase 1 — a second business/number, used to prove routing by
+  // phone_number_id actually resolves a different business/owner,
+  // not a hardcoded one.
+  secondBusiness: {
+    phoneNumberId: "pnid-2",
+    businessId: "business-2",
+    ownerUserId: "user-2",
+  },
+  contactInserts: [] as Record<string, unknown>[],
+  webhookEventsUpserts: [] as Record<string, unknown>[],
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
@@ -140,10 +150,135 @@ vi.mock("@supabase/supabase-js", () => ({
       switch (table) {
         case "whatsapp_config":
           return chainable({ data: CONFIG_ROW, error: null });
-        case "contacts":
-          // Reflects the current (possibly consent-mutated) status —
-          // findOrCreateContact's existing-contact lookup reads this.
-          return chainable({ data: [state.contact], error: null });
+        case "whatsapp_accounts": {
+          // Filter-aware (unlike the blind `chainable()` helper) so a
+          // second phone_number_id resolves to a second business, and
+          // an unknown one resolves to nothing — both needed to prove
+          // Phase 1 routing/unrouted-event behavior for real, not via
+          // a single hardcoded row. Serves both
+          // resolveBusinessForPhoneNumber's business_id lookup and
+          // account-resolver.ts's own phoneNumberId/token lookup.
+          let filterPhoneNumberId: string | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: (...args: unknown[]) => {
+              const [col, val] = args as [string, unknown];
+              if (col === "phone_number_id") filterPhoneNumberId = val as string;
+              return obj;
+            },
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              let data: Record<string, unknown> | null;
+              if (filterPhoneNumberId === "unknown-pnid") {
+                data = null;
+              } else if (filterPhoneNumberId === state.secondBusiness.phoneNumberId) {
+                data = {
+                  business_id: state.secondBusiness.businessId,
+                  phone_number_id: state.secondBusiness.phoneNumberId,
+                  waba_id: "waba-2",
+                  token_source: "platform_system_user",
+                  access_token_encrypted: null,
+                };
+              } else {
+                data = {
+                  business_id: "business-1",
+                  phone_number_id: CONFIG_ROW.phone_number_id,
+                  waba_id: CONFIG_ROW.waba_id,
+                  token_source: "platform_system_user",
+                  access_token_encrypted: null,
+                };
+              }
+              return Promise.resolve({ data, error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
+        case "business_users": {
+          let filterBusinessId: string | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: (...args: unknown[]) => {
+              const [col, val] = args as [string, unknown];
+              if (col === "business_id") filterBusinessId = val as string;
+              return obj;
+            },
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              const userId =
+                filterBusinessId === state.secondBusiness.businessId
+                  ? state.secondBusiness.ownerUserId
+                  : "user-1";
+              return Promise.resolve({ data: { user_id: userId }, error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
+        case "businesses":
+          return chainable({ data: { name: "Test Shop" }, error: null });
+        case "contacts": {
+          // Filter-aware: a lookup for the second business's owner
+          // (user-2) finds nothing (forcing the insert path, same as
+          // a real first-time contact), capturing the insert payload
+          // so the test can assert it landed under the right user_id
+          // — proving the resolved business/owner, not a hardcoded
+          // one, reached contact creation.
+          let filterUserId: string | undefined;
+          let didInsert = false;
+          let insertPayload: Record<string, unknown> | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: (...args: unknown[]) => {
+              const [col, val] = args as [string, unknown];
+              if (col === "user_id") filterUserId = val as string;
+              return obj;
+            },
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: (payload: unknown) => {
+              didInsert = true;
+              insertPayload = payload as Record<string, unknown>;
+              return obj;
+            },
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              if (didInsert) {
+                state.contactInserts.push(insertPayload!);
+                return Promise.resolve({
+                  data: { id: "22222222-2222-4222-8222-222222222222", ...insertPayload },
+                  error: null,
+                }).then(resolve, reject);
+              }
+              if (filterUserId === state.secondBusiness.ownerUserId) {
+                return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+              }
+              // Reflects the current (possibly consent-mutated) status —
+              // findOrCreateContact's existing-contact lookup reads this.
+              return Promise.resolve({ data: [state.contact], error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
         case "conversations":
           return chainable({ data: CONVERSATION_ROW, error: null });
         case "messages":
@@ -159,8 +294,26 @@ vi.mock("@supabase/supabase-js", () => ({
               : null,
             error: null,
           });
-        case "webhook_events":
-          return chainable({ error: null });
+        case "webhook_events": {
+          const obj: Chainable = {
+            select: () => obj,
+            eq: () => obj,
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: (payload: unknown) => {
+              state.webhookEventsUpserts.push(payload as Record<string, unknown>);
+              return obj;
+            },
+            then: (resolve, reject) => Promise.resolve({ error: null }).then(resolve, reject),
+          };
+          return obj;
+        }
         case "broadcast_recipients":
           return chainable({ data: [], error: null });
         case "consent_settings":
@@ -290,6 +443,40 @@ function makeWebhookPayload(messageId: string, text = "Hi there") {
                 {
                   id: messageId,
                   from: "919876543210",
+                  timestamp: String(Math.floor(Date.now() / 1000)),
+                  type: "text",
+                  text: { body: text },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function makeWebhookPayloadForPhone(
+  phoneNumberId: string,
+  waId: string,
+  messageId: string,
+  text = "Hi there",
+) {
+  return {
+    entry: [
+      {
+        id: "waba-x",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { display_phone_number: waId, phone_number_id: phoneNumberId },
+              contacts: [{ profile: { name: "Second Business Customer" }, wa_id: waId }],
+              messages: [
+                {
+                  id: messageId,
+                  from: waId,
                   timestamp: String(Math.floor(Date.now() / 1000)),
                   type: "text",
                   text: { body: text },
@@ -574,5 +761,38 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     expect(state.contact.opt_in_status).toBe("no");
     expect(state.contact.opt_in_channel).toBeNull();
     expect(state.tagCreated).toBe(false);
+  });
+});
+
+describe("processWebhook — Phase 1 multi-business routing (migration 023)", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.contactInserts = [];
+    state.webhookEventsUpserts = [];
+  });
+
+  it("routes an inbound message by phone_number_id to its own business/owner, not a hardcoded one", async () => {
+    await processWebhook(
+      makeWebhookPayloadForPhone("pnid-2", "918111111111", "wamid.BIZ2_1", "Hi there"),
+    );
+
+    expect(state.contactInserts).toHaveLength(1);
+    expect(state.contactInserts[0]).toMatchObject({ user_id: "user-2", phone: "918111111111" });
+    expect(state.webhookEventsUpserts.some((e) => e.status === "unrouted")).toBe(false);
+  });
+
+  it("parks an unroutable phone_number_id in webhook_events instead of dropping it silently", async () => {
+    await processWebhook(
+      makeWebhookPayloadForPhone("unknown-pnid", "919999999999", "wamid.UNROUTED_1", "Hi there"),
+    );
+
+    expect(state.contactInserts).toHaveLength(0);
+    expect(state.webhookEventsUpserts).toHaveLength(1);
+    expect(state.webhookEventsUpserts[0]).toMatchObject({
+      status: "unrouted",
+      user_id: null,
+      provider_event_id: "wamid.UNROUTED_1",
+    });
+    expect(state.webhookEventsUpserts[0].raw_payload).toBeTruthy();
   });
 });

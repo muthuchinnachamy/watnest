@@ -132,12 +132,13 @@ export default function InboxPage() {
 
       if (!user) return;
 
-      // Table is `whatsapp_config` (singular) — the previous "whatsapp_configs"
-      // query always returned no rows, so the banner always showed "not connected".
+      // Phase 1 — reads the safe view (no token columns), scoped by
+      // business membership via its own RLS (migration 023), not a
+      // direct whatsapp_config row.
       const { data } = await supabase
-        .from("whatsapp_config")
+        .from("whatsapp_accounts_public")
         .select("status")
-        .eq("user_id", user.id)
+        .eq("is_default", true)
         .maybeSingle();
 
       setWhatsappConnected(data?.status === "connected");

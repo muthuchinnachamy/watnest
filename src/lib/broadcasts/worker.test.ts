@@ -17,14 +17,16 @@ function makeFakeDb(seed: {
   broadcasts: Row[];
   broadcast_recipients: Row[];
   contacts: Row[];
-  whatsapp_config: Row[];
+  business_users: Row[];
+  whatsapp_accounts: Row[];
   contact_custom_values?: Row[];
 }) {
   const tables: Record<string, Row[]> = {
     broadcasts: seed.broadcasts,
     broadcast_recipients: seed.broadcast_recipients,
     contacts: seed.contacts,
-    whatsapp_config: seed.whatsapp_config,
+    business_users: seed.business_users,
+    whatsapp_accounts: seed.whatsapp_accounts,
     contact_custom_values: seed.contact_custom_values ?? [],
   };
 
@@ -186,16 +188,21 @@ function contactRow(overrides: Row = {}): Row {
   };
 }
 
-function configRow(overrides: Row = {}): Row {
+function businessUserRow(overrides: Row = {}): Row {
+  return { user_id: 'user-1', business_id: 'business-1', role: 'owner', ...overrides };
+}
+
+function accountRow(overrides: Row = {}): Row {
   return {
-    user_id: 'user-1',
+    business_id: 'business-1',
     phone_number_id: 'pnid-1',
-    access_token: 'encrypted-token',
+    waba_id: 'waba-1',
+    token_source: 'platform_system_user',
+    access_token_encrypted: null,
+    is_default: true,
     ...overrides,
   };
 }
-
-const decryptStub = () => 'plain-token';
 
 describe('runWorkerCycle — per-row outcomes', () => {
   beforeEach(() => {
@@ -210,11 +217,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.sent).toBe(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -227,11 +234,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ header_media_id: 'media-999' })],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    await runWorkerCycle(db, { send, decrypt: decryptStub });
+    await runWorkerCycle(db, { send });
 
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ headerImage: { id: 'media-999' } }));
   });
@@ -241,7 +248,7 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ header_media_id: 'stale-media-id' })],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi
       .fn()
@@ -249,7 +256,7 @@ describe('runWorkerCycle — per-row outcomes', () => {
       .mockResolvedValueOnce({ messageId: 'wamid.1' });
     const reuploadHeaderImage = vi.fn().mockResolvedValue('fresh-media-id');
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub, reuploadHeaderImage });
+    const summary = await runWorkerCycle(db, { send, reuploadHeaderImage });
 
     expect(summary.sent).toBe(1);
     expect(reuploadHeaderImage).toHaveBeenCalledTimes(1);
@@ -261,14 +268,14 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ template_language: 'ta' })],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi
       .fn()
       .mockRejectedValueOnce(new MetaApiError('not found', 400, 132001))
       .mockResolvedValueOnce({ messageId: 'wamid.1' });
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.sent).toBe(1);
     expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ language: 'en' }));
@@ -279,11 +286,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    await runWorkerCycle(db, { send, decrypt: decryptStub });
+    await runWorkerCycle(db, { send });
 
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ headerImage: undefined }));
   });
@@ -293,11 +300,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ id: 'b-42', button_action: 'claim_offer' })],
       broadcast_recipients: [recipientRow({ broadcast_id: 'b-42' })],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    await runWorkerCycle(db, { send, decrypt: decryptStub });
+    await runWorkerCycle(db, { send });
 
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -311,11 +318,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    await runWorkerCycle(db, { send, decrypt: decryptStub });
+    await runWorkerCycle(db, { send });
 
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ buttons: undefined }));
   });
@@ -325,11 +332,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow({ opt_in_status: 'no' })],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.skippedNoConsent).toBe(1);
     expect(send).not.toHaveBeenCalled();
@@ -341,11 +348,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ user_id: 'user-1' })],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow({ user_id: 'someone-elses-account' })],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.skippedNoConsent).toBe(1);
     expect(send).not.toHaveBeenCalled();
@@ -356,11 +363,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow({ phone: 'not-a-phone' })],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.failed).toBe(1);
     expect(send).not.toHaveBeenCalled();
@@ -372,13 +379,13 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => {
       throw new MetaApiError('rate limited', 429);
     });
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.retried).toBe(1);
     const stored = db.__tables.broadcast_recipients[0];
@@ -392,13 +399,13 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => {
       throw new MetaApiError('not a WhatsApp user', 400, 131, 131026);
     });
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.failed).toBe(1);
     const stored = db.__tables.broadcast_recipients[0];
@@ -412,13 +419,13 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow({ attempt_count: 3 })],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => {
       throw new MetaApiError('rate limited', 429);
     });
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.failed).toBe(1);
     expect(summary.retried).toBe(0);
@@ -430,11 +437,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ status: 'queued' })],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    await runWorkerCycle(db, { send, decrypt: decryptStub });
+    await runWorkerCycle(db, { send });
 
     expect(db.__tables.broadcasts[0].status).toBe('sent');
   });
@@ -444,11 +451,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow()],
       broadcast_recipients: [recipientRow({ id: 'r-1', contact_id: 'c-1' })],
       contacts: [contactRow({ id: 'c-1', opt_in_status: 'no' })],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    await runWorkerCycle(db, { send, decrypt: decryptStub });
+    await runWorkerCycle(db, { send });
 
     expect(db.__tables.broadcasts[0].status).toBe('failed');
   });
@@ -458,11 +465,11 @@ describe('runWorkerCycle — per-row outcomes', () => {
       broadcasts: [broadcastRow({ status: 'paused' })],
       broadcast_recipients: [recipientRow()],
       contacts: [contactRow()],
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
 
-    const summary = await runWorkerCycle(db, { send, decrypt: decryptStub });
+    const summary = await runWorkerCycle(db, { send });
 
     expect(summary.claimedTotal).toBe(0);
     expect(send).not.toHaveBeenCalled();
@@ -481,14 +488,13 @@ describe('runWorkerCycle — time budget', () => {
       broadcasts: [broadcastRow({ rate_per_second: 1 })], // 1/s → 1000ms between sends
       broadcast_recipients: recipients,
       contacts,
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
     const send = vi.fn(async () => ({ messageId: 'wamid.x' }));
 
     // Budget only large enough for ~2 sends at 1/s.
     const cyclePromise = runWorkerCycle(db, {
       send,
-      decrypt: decryptStub,
       timeBudgetMs: 2_500,
       batchSize: 50,
     });
@@ -527,7 +533,7 @@ describe('runWorkerCycle — 1,000-recipient acceptance test', () => {
       broadcasts: [broadcastRow({ rate_per_second: 100 })],
       broadcast_recipients: recipients,
       contacts,
-      whatsapp_config: [configRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
     });
 
     const sendTimestamps: number[] = [];
@@ -541,7 +547,6 @@ describe('runWorkerCycle — 1,000-recipient acceptance test', () => {
     // (covered separately above).
     const cyclePromise = runWorkerCycle(db, {
       send,
-      decrypt: decryptStub,
       timeBudgetMs: 120_000,
       batchSize: 50,
     });

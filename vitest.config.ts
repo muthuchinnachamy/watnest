@@ -15,6 +15,10 @@ export default defineConfig({
       ENCRYPTION_KEY:
         "0000000000000000000000000000000000000000000000000000000000000000",
       META_APP_SECRET: "test-meta-app-secret",
+      // account-resolver.ts reads this for token_source='platform_system_user'
+      // accounts — tests never hit a real Meta service, any non-empty
+      // string does.
+      WHATSAPP_SYSTEM_TOKEN: "test-whatsapp-system-token",
     },
     clearMocks: true,
   },

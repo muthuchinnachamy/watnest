@@ -17,6 +17,31 @@ const uploadMediaMock = vi.hoisted(() => vi.fn(async () => ({ mediaId: 'media-ab
 vi.mock('@/lib/whatsapp/meta-api', () => ({ uploadMedia: uploadMediaMock }));
 vi.mock('@/lib/whatsapp/encryption', () => ({ decrypt: () => 'plain-access-token' }));
 
+// Phase 1 — account-resolver.ts needs the service-role admin client,
+// not the user-session '@/lib/supabase/server' one mocked below.
+vi.mock('@/lib/flows/admin-client', () => ({
+  supabaseAdmin: () => ({
+    from: (table: string) => {
+      if (table === 'business_users') {
+        return chainableSelect([{ user_id: 'user-1', business_id: 'business-1' }]);
+      }
+      if (table === 'whatsapp_accounts') {
+        return chainableSelect([
+          {
+            business_id: 'business-1',
+            phone_number_id: 'pnid-1',
+            waba_id: 'waba-1',
+            token_source: 'platform_system_user',
+            access_token_encrypted: null,
+            is_default: true,
+          },
+        ]);
+      }
+      throw new Error(`unexpected table in admin-client test fake: ${table}`);
+    },
+  }),
+}));
+
 interface Row {
   [key: string]: unknown;
 }
@@ -33,6 +58,8 @@ function chainableSelect(rows: Row[]) {
       filters.push((r) => vals.includes(r[col]));
       return builder;
     },
+    order: () => builder,
+    limit: () => builder,
     single: async () => {
       const matched = rows.filter((r) => filters.every((f) => f(r)));
       return matched.length === 1

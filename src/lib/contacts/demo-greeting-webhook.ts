@@ -34,16 +34,27 @@ export interface ResolveVideoDeps {
   forceRefresh?: boolean
 }
 
+export interface AppMediaIds {
+  userId: string
+  phoneNumberId: string
+}
+
 /**
  * Looks up the cached Meta media id for the demo video (app_media,
  * key='demo_video'), re-uploading when missing, older than
  * MEDIA_MAX_AGE_DAYS, or `forceRefresh` is set. If the upload itself
  * fails, returns the public Storage link instead so the caller can
  * still send by `link`.
+ *
+ * Phase 1 — keyed by phone_number_id, not userId: a Meta media id is
+ * tied to the specific phone number it was uploaded through, so a
+ * business with two WhatsApp numbers needs two independently cached
+ * media ids (migration 023's idx_app_media_phone_key). userId is
+ * still stored (NOT NULL, kept for RLS) but is no longer the lookup key.
  */
 export async function resolveDemoVideoRef(
   db: SupabaseClient,
-  userId: string,
+  ids: AppMediaIds,
   deps: ResolveVideoDeps,
 ): Promise<VideoRef> {
   const now = deps.now ?? new Date()
@@ -52,7 +63,7 @@ export async function resolveDemoVideoRef(
     const { data: row } = await db
       .from('app_media')
       .select('media_id, uploaded_at')
-      .eq('user_id', userId)
+      .eq('phone_number_id', ids.phoneNumberId)
       .eq('key', DEMO_MEDIA_KEY)
       .maybeSingle()
 
@@ -64,8 +75,14 @@ export async function resolveDemoVideoRef(
   try {
     const mediaId = await deps.uploadFromDisk()
     await db.from('app_media').upsert(
-      { user_id: userId, key: DEMO_MEDIA_KEY, media_id: mediaId, uploaded_at: now.toISOString() },
-      { onConflict: 'user_id,key' },
+      {
+        user_id: ids.userId,
+        phone_number_id: ids.phoneNumberId,
+        key: DEMO_MEDIA_KEY,
+        media_id: mediaId,
+        uploaded_at: now.toISOString(),
+      },
+      { onConflict: 'phone_number_id,key' },
     )
     return { id: mediaId }
   } catch (err) {
@@ -139,6 +156,9 @@ export interface GreetingContact {
 export interface HandleGreetingArgs {
   db: SupabaseClient
   userId: string
+  /** Phase 1 — keys the app_media demo-video cache; a Meta media id
+   *  is tied to the specific number it was uploaded through. */
+  phoneNumberId: string
   contactId: string
   conversationId: string
   contact: GreetingContact
@@ -167,6 +187,7 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
   const {
     db,
     userId,
+    phoneNumberId,
     contactId,
     conversationId,
     contact,
@@ -222,7 +243,7 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
   const publicLinkFallback = args.publicLinkFallback ?? ''
 
   try {
-    const ref = await resolveVideo(db, userId, { now, uploadFromDisk, publicLinkFallback })
+    const ref = await resolveVideo(db, { userId, phoneNumberId }, { now, uploadFromDisk, publicLinkFallback })
     const video = ref.id ? { id: ref.id } : { link: ref.link! }
     try {
       await sendVideo({ userId, conversationId, contactId, video, caption: DEMO_VIDEO_CAPTION })
@@ -235,7 +256,7 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
         '[greeting] cached media id rejected, re-uploading once:',
         sendErr instanceof Error ? sendErr.message : sendErr,
       )
-      const retryRef = await resolveVideo(db, userId, { now, uploadFromDisk, publicLinkFallback, forceRefresh: true })
+      const retryRef = await resolveVideo(db, { userId, phoneNumberId }, { now, uploadFromDisk, publicLinkFallback, forceRefresh: true })
       const retryVideo = retryRef.id ? { id: retryRef.id } : { link: retryRef.link! }
       await sendVideo({ userId, conversationId, contactId, video: retryVideo, caption: DEMO_VIDEO_CAPTION })
     }

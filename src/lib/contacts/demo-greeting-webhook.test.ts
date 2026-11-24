@@ -81,6 +81,7 @@ function makeFakeDb(opts: {
 
 const baseArgs = {
   userId: 'user-1',
+  phoneNumberId: 'pnid-1',
   contactId: 'contact-1',
   conversationId: 'conv-1',
 }
@@ -187,7 +188,11 @@ describe('handleGreetingMessage', () => {
 
     expect(result).toEqual({ handled: true, outcome: 'demo_sent' })
     expect(resolveVideo).toHaveBeenCalledTimes(2)
-    expect(resolveVideo).toHaveBeenLastCalledWith(db, 'user-1', expect.objectContaining({ forceRefresh: true }))
+    expect(resolveVideo).toHaveBeenLastCalledWith(
+      db,
+      { userId: 'user-1', phoneNumberId: 'pnid-1' },
+      expect.objectContaining({ forceRefresh: true }),
+    )
     expect(sendVideo).toHaveBeenCalledTimes(2)
     expect(sendVideo).toHaveBeenLastCalledWith(expect.objectContaining({ video: { id: 'fresh-media-id' } }))
   })
@@ -248,7 +253,7 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: { media_id: 'cached-id', uploaded_at: now.toISOString() } })
     const uploadFromDisk = vi.fn()
 
-    const ref = await resolveDemoVideoRef(db, 'user-1', { now, uploadFromDisk, publicLinkFallback: 'link' })
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, { now, uploadFromDisk, publicLinkFallback: 'link' })
 
     expect(ref).toEqual({ id: 'cached-id' })
     expect(uploadFromDisk).not.toHaveBeenCalled()
@@ -259,12 +264,18 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: { media_id: 'old-id', uploaded_at: staleUploadedAt } })
     const uploadFromDisk = vi.fn().mockResolvedValue('new-id')
 
-    const ref = await resolveDemoVideoRef(db, 'user-1', { now, uploadFromDisk, publicLinkFallback: 'link' })
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, { now, uploadFromDisk, publicLinkFallback: 'link' })
 
     expect(uploadFromDisk).toHaveBeenCalledTimes(1)
     expect(ref).toEqual({ id: 'new-id' })
     expect(db.calls['app_media.upsert']).toEqual([
-      { user_id: 'user-1', key: 'demo_video', media_id: 'new-id', uploaded_at: now.toISOString() },
+      {
+        user_id: 'user-1',
+        phone_number_id: 'pnid-1',
+        key: 'demo_video',
+        media_id: 'new-id',
+        uploaded_at: now.toISOString(),
+      },
     ])
   })
 
@@ -272,7 +283,7 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: null })
     const uploadFromDisk = vi.fn().mockRejectedValue(new Error('disk file missing'))
 
-    const ref = await resolveDemoVideoRef(db, 'user-1', {
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, {
       now,
       uploadFromDisk,
       publicLinkFallback: 'https://example.com/public-assets/demo.mp4',
@@ -285,7 +296,7 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: { media_id: 'cached-id', uploaded_at: now.toISOString() } })
     const uploadFromDisk = vi.fn().mockResolvedValue('forced-new-id')
 
-    const ref = await resolveDemoVideoRef(db, 'user-1', {
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, {
       now,
       uploadFromDisk,
       publicLinkFallback: 'link',

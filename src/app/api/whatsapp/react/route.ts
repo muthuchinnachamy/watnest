@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
-import { decrypt } from '@/lib/whatsapp/encryption';
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import {
   checkRateLimit,
@@ -93,26 +94,30 @@ export async function POST(request: Request) {
       );
     }
 
-    // WhatsApp config + access token
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('phone_number_id, access_token')
-      .eq('user_id', user.id)
-      .single();
-
-    if (configError || !config) {
+    // Phase 1 — never a direct whatsapp_config lookup here; resolve
+    // through account-resolver.ts (the only place a token is read),
+    // using the service-role client since the token columns are
+    // REVOKEd from the authenticated role (migration 023).
+    const admin = supabaseAdmin();
+    let accessToken: string;
+    let phoneNumberId: string;
+    try {
+      const businessId = await getBusinessIdForUser(admin, user.id);
+      const client = await getWhatsAppClient(admin, { businessId });
+      accessToken = client.token;
+      phoneNumberId = client.phoneNumberId;
+    } catch {
       return NextResponse.json(
         { error: 'WhatsApp not configured.' },
         { status: 400 },
       );
     }
 
-    const accessToken = decrypt(config.access_token);
     const sanitizedPhone = sanitizePhoneForMeta(contact.phone);
 
     try {
       await sendReactionMessage({
-        phoneNumberId: config.phone_number_id,
+        phoneNumberId,
         accessToken,
         to: sanitizedPhone,
         targetMessageId: targetMessage.message_id,

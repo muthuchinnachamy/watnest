@@ -4,7 +4,19 @@
 WACRM is a WhatsApp CRM by HomeButton Technologies for small Indian shops (dress, grocery, restaurant).
 Phase 0 = pilot with ONE dress shop on a dedicated WhatsApp Cloud API number:
 simple CRM + opt-in consent + image offer broadcasts with a "Claim offer" button + claim tracking + results report.
-Out of scope for Phase 0: owner bot, POS, SMS, wallet/billing, multi-tenant migration, Embedded Signup/Coexistence.
+Out of scope for Phase 0: owner bot, POS, SMS, wallet/billing, Embedded Signup/Coexistence.
+
+### Phase 1 (started, migration 023): multi-business WhatsApp accounts
+`businesses` + `business_users` (a business can have multiple member users) + `whatsapp_accounts`
+(a business can own multiple WhatsApp numbers) now exist. Every send path resolves credentials
+through `src/lib/whatsapp/account-resolver.ts`'s `getWhatsAppClient` — never a direct
+`whatsapp_config`/`whatsapp_accounts` query, and never a single global config. The webhook routes
+inbound messages/statuses by `phone_number_id`; an unroutable one is parked in `webhook_events`
+(`status='unrouted'`, full payload in `raw_payload`), never dropped silently.
+`contacts`/`conversations`/`broadcasts`/`automations`/`flows` are still `user_id`-scoped — migrating
+those to `business_id` is separate, much larger future work (see `docs/wacrm-readiness-audit.md`'s
+Phase 1 sizing). The single-account Settings UI (`whatsapp-config.tsx`, `/api/whatsapp/config`)
+still reads/writes the legacy `whatsapp_config` table unchanged; it is not yet a multi-account manager.
 
 ## Stack
 Next.js 16 App Router, React 19, TypeScript (strict), Tailwind v4, shadcn/ui, Supabase (Postgres + Auth + Storage + Realtime + RLS), Vitest.

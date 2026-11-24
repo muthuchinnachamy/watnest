@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { uploadMedia } from '@/lib/whatsapp/meta-api'
-import { decrypt } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { isAllowedHeaderImageMime, MAX_HEADER_IMAGE_BYTES } from '@/lib/broadcasts/image-upload'
 import { BUTTON_ACTIONS } from '@/lib/broadcasts/button-actions'
 import type { ButtonAction } from '@/types'
@@ -112,13 +113,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'No valid contact id in `contactIds`' }, { status: 400 })
     }
 
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('id, phone_number_id, access_token')
-      .eq('user_id', user.id)
-      .single()
-
-    if (configError || !config) {
+    // Phase 1 — never a direct whatsapp_config lookup here; resolve
+    // through account-resolver.ts (the only place a token is read),
+    // using the service-role client since the token columns are
+    // REVOKEd from the authenticated role (migration 023).
+    const admin = supabaseAdmin()
+    let accessToken: string
+    let phoneNumberId: string
+    try {
+      const businessId = await getBusinessIdForUser(admin, user.id)
+      const client = await getWhatsAppClient(admin, { businessId })
+      accessToken = client.token
+      phoneNumberId = client.phoneNumberId
+    } catch {
       return NextResponse.json(
         {
           error:
@@ -152,8 +159,8 @@ export async function POST(request: Request) {
       }
       try {
         const { mediaId } = await uploadMedia({
-          phoneNumberId: config.phone_number_id,
-          accessToken: decrypt(config.access_token),
+          phoneNumberId,
+          accessToken,
           buffer,
           mimeType,
           filename: 'header-image',

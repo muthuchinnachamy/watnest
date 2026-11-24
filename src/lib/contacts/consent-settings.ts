@@ -114,22 +114,18 @@ export async function resolveConsentSettings(
 }
 
 /**
- * Shop display name for consent reply templates: whatsapp_config's
- * business_name (migration 015) first, then the account owner's
- * profile name, then a generic fallback so a reply never goes out
- * with a literal "{shop}" in it.
+ * Shop display name for consent reply templates: businesses.name
+ * (Phase 1 — migration 023), keyed by the resolved business_id, with
+ * a generic fallback so a reply never goes out with a literal
+ * "{shop}" in it. businesses.name is NOT NULL and always seeded
+ * (migration 023), so the fallback is only for an unexpected query
+ * failure, not the normal case.
  */
 export async function resolveBusinessName(
   db: SupabaseClient,
-  config: { user_id: string; business_name?: string | null },
+  config: { business_id: string },
 ): Promise<string> {
-  if (config.business_name) return config.business_name
+  const { data } = await db.from('businesses').select('name').eq('id', config.business_id).maybeSingle()
 
-  const { data } = await db
-    .from('profiles')
-    .select('full_name')
-    .eq('user_id', config.user_id)
-    .maybeSingle()
-
-  return data?.full_name || 'us'
+  return data?.name || 'us'
 }

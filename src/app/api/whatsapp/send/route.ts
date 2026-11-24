@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { sendTextMessage, sendTemplateMessage } from '@/lib/whatsapp/meta-api'
-import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import {
   sanitizePhoneForMeta,
@@ -102,40 +102,25 @@ export async function POST(request: Request) {
       )
     }
 
-    // Fetch and decrypt WhatsApp config
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('user_id', user.id)
-      .single()
-
-    if (configError || !config) {
+    // Phase 1 — never a direct whatsapp_config lookup here; a business
+    // can own multiple WhatsApp numbers, resolved through
+    // account-resolver.ts (the only place a token is read). Needs the
+    // service-role client — the token columns are REVOKEd from the
+    // authenticated role, so the user-session `supabase` client above
+    // can't read them (migration 023).
+    const admin = supabaseAdmin()
+    let accessToken: string
+    let phoneNumberId: string
+    try {
+      const businessId = await getBusinessIdForUser(admin, user.id)
+      const client = await getWhatsAppClient(admin, { businessId })
+      accessToken = client.token
+      phoneNumberId = client.phoneNumberId
+    } catch {
       return NextResponse.json(
         { error: 'WhatsApp not configured. Please set up your WhatsApp integration first.' },
         { status: 400 }
       )
-    }
-
-    const accessToken = decrypt(config.access_token)
-
-    // Self-heal legacy CBC-encrypted tokens. Fire-and-forget: we
-    // return from the send without waiting, so a failed upgrade just
-    // means the next send tries again. The upgrade is idempotent —
-    // concurrent sends both produce valid GCM ciphertexts of the same
-    // plaintext, last write wins.
-    if (isLegacyFormat(config.access_token)) {
-      void supabase
-        .from('whatsapp_config')
-        .update({ access_token: encrypt(accessToken) })
-        .eq('id', config.id)
-        .then(({ error }) => {
-          if (error) {
-            console.warn(
-              '[whatsapp/send] access_token GCM upgrade failed:',
-              error.message,
-            )
-          }
-        })
     }
 
     // Resolve the reply target (if any) to its Meta message_id, which is
@@ -180,7 +165,7 @@ export async function POST(request: Request) {
     const attempt = async (phone: string): Promise<string> => {
       if (message_type === 'template') {
         const result = await sendTemplateMessage({
-          phoneNumberId: config.phone_number_id,
+          phoneNumberId,
           accessToken,
           to: phone,
           templateName: template_name,
@@ -190,7 +175,7 @@ export async function POST(request: Request) {
         return result.messageId
       }
       const result = await sendTextMessage({
-        phoneNumberId: config.phone_number_id,
+        phoneNumberId,
         accessToken,
         to: phone,
         text: content_text,

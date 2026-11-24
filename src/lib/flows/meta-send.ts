@@ -5,7 +5,7 @@ import {
   type InteractiveButton,
   type InteractiveListSection,
 } from '@/lib/whatsapp/meta-api'
-import { decrypt } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -68,20 +68,16 @@ export async function engineSendText(
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('user_id', args.userId)
-    .single()
-  if (configErr || !config) {
-    throw new Error('WhatsApp not configured for this account')
-  }
-
-  const accessToken = decrypt(config.access_token)
+  // Phase 1 — never a direct whatsapp_config lookup here; resolve
+  // through src/lib/whatsapp/account-resolver.ts, the only place a
+  // token is read.
+  const businessId = await getBusinessIdForUser(db, args.userId)
+  const client = await getWhatsAppClient(db, { businessId })
+  const accessToken = client.token
 
   const attempt = async (phone: string): Promise<string> => {
     const r = await sendTextMessage({
-      phoneNumberId: config.phone_number_id,
+      phoneNumberId: client.phoneNumberId,
       accessToken,
       to: phone,
       text: args.text,
@@ -212,21 +208,17 @@ async function sendInteractiveViaMeta(
     throw new Error(`contact phone invalid: ${contact.phone}`)
   }
 
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('user_id', input.userId)
-    .single()
-  if (configErr || !config) {
-    throw new Error('WhatsApp not configured for this account')
-  }
-
-  const accessToken = decrypt(config.access_token)
+  // Phase 1 — never a direct whatsapp_config lookup here; resolve
+  // through src/lib/whatsapp/account-resolver.ts, the only place a
+  // token is read.
+  const businessId = await getBusinessIdForUser(db, input.userId)
+  const client = await getWhatsAppClient(db, { businessId })
+  const accessToken = client.token
 
   const attempt = async (phone: string): Promise<string> => {
     if (input.kind === 'buttons') {
       const r = await sendInteractiveButtons({
-        phoneNumberId: config.phone_number_id,
+        phoneNumberId: client.phoneNumberId,
         accessToken,
         to: phone,
         bodyText: input.bodyText,
@@ -237,7 +229,7 @@ async function sendInteractiveViaMeta(
       return r.messageId
     }
     const r = await sendInteractiveList({
-      phoneNumberId: config.phone_number_id,
+      phoneNumberId: client.phoneNumberId,
       accessToken,
       to: phone,
       bodyText: input.bodyText,

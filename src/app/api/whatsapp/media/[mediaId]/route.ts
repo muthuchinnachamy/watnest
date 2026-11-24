@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
-import { decrypt } from '@/lib/whatsapp/encryption'
+import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 
 export async function GET(
   request: Request,
@@ -31,21 +32,22 @@ export async function GET(
       )
     }
 
-    // Fetch and decrypt WhatsApp config
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('user_id', user.id)
-      .single()
-
-    if (configError || !config) {
+    // Phase 1 — never a direct whatsapp_config lookup here; resolve
+    // through account-resolver.ts (the only place a token is read),
+    // using the service-role client since the token columns are
+    // REVOKEd from the authenticated role (migration 023).
+    const admin = supabaseAdmin()
+    let accessToken: string
+    try {
+      const businessId = await getBusinessIdForUser(admin, user.id)
+      const client = await getWhatsAppClient(admin, { businessId })
+      accessToken = client.token
+    } catch {
       return NextResponse.json(
         { error: 'WhatsApp not configured' },
         { status: 400 }
       )
     }
-
-    const accessToken = decrypt(config.access_token)
 
     // Get the download URL from Meta
     const mediaInfo = await getMediaUrl({ mediaId, accessToken })

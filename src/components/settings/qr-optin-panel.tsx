@@ -68,10 +68,13 @@ export function QrOptInPanel() {
     async (userId: string) => {
       setLoading(true);
 
-      const [configRes, settingsRes, healthRes] = await Promise.all([
+      const [membershipRes, settingsRes, healthRes] = await Promise.all([
+        // Phase 1 — business_name moved from whatsapp_config to
+        // businesses.name; both tables' RLS let a member read their
+        // own business's row directly.
         supabase
-          .from('whatsapp_config')
-          .select('business_name')
+          .from('business_users')
+          .select('business_id')
           .eq('user_id', userId)
           .maybeSingle(),
         supabase
@@ -82,7 +85,16 @@ export function QrOptInPanel() {
         fetch('/api/whatsapp/config', { method: 'GET' }).then((r) => r.json()).catch(() => null),
       ]);
 
-      setBusinessName(configRes.data?.business_name || '');
+      let businessNameValue = '';
+      if (membershipRes.data?.business_id) {
+        const { data: biz } = await supabase
+          .from('businesses')
+          .select('name')
+          .eq('id', membershipRes.data.business_id)
+          .maybeSingle();
+        businessNameValue = biz?.name ?? '';
+      }
+      setBusinessName(businessNameValue);
       setHeadlineEn(settingsRes.data?.standee_headline_en ?? '');
       setHeadlineTa(settingsRes.data?.standee_headline_ta ?? '');
 
