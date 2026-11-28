@@ -35,3 +35,12 @@ Meta Graph API is called only through src/lib/whatsapp/meta-api.ts.
 - Write Vitest tests for every new lib function and for webhook branches you add.
 - Keep files under ~400 lines; extract components/hooks.
 - After changes run: npm run lint && npm run typecheck && npm test && npm run build.
+
+## Working rules (token budget)Read docs/phase0/FIX_BROADCAST.md and do it.
+- Do not commit or push unless I explicitly say so.
+- Keep reports short: a table or max 15 lines. No full file dumps, no long diffs in chat.
+- Read only the files needed for the task; use grep/glob first, then read the specific ranges.
+- Tests: run only the related test files (npx vitest run <path> --reporter=dot). Run the full suite once at the end; show only failures.
+- Never start the dev server or the worker inside this session; I run them in my own terminal.
+- For broad codebase searches, use a subagent (Explore) and return only the conclusion.
+- Never print tokens, secrets or .env values.

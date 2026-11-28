@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { isPlatformAdminEmail } from '@/lib/admin/platform-admin'
 
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
@@ -37,16 +38,29 @@ export async function middleware(request: NextRequest) {
   }
 
   // Protected pages - redirect to login if not authenticated
-  const protectedPaths = ['/dashboard', '/inbox', '/contacts', '/pipelines', '/broadcasts', '/automations', '/settings']
+  const protectedPaths = ['/dashboard', '/inbox', '/contacts', '/pipelines', '/broadcasts', '/automations', '/settings', '/admin']
   if (!user && protectedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)
   }
 
-  // API routes that need auth (not webhooks)
+  // /admin is platform-admin only (M1-2). A signed-in non-admin gets a
+  // plain 404 — never a 403/redirect that would reveal the route
+  // exists. Checked from the session email alone (PLATFORM_ADMIN_EMAILS),
+  // no DB round trip needed.
+  if (user && request.nextUrl.pathname.startsWith('/admin') && !isPlatformAdminEmail(user.email)) {
+    return new NextResponse('Not Found', { status: 404 })
+  }
+
+  // API routes that need auth — except the webhook (Meta calls it with
+  // no session, verified by hub.verify_token/signature) and the T6
+  // broadcast worker (hit by an external cron pinger with no session,
+  // verified by CRON_SECRET in checkCronSecret — see
+  // src/app/api/whatsapp/broadcast/worker/route.ts).
   if (!user && request.nextUrl.pathname.startsWith('/api/whatsapp/') &&
-      !request.nextUrl.pathname.includes('/webhook')) {
+      !request.nextUrl.pathname.includes('/webhook') &&
+      !request.nextUrl.pathname.includes('/broadcast/worker')) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

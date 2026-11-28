@@ -154,6 +154,11 @@ export interface Message {
    * cue (renders with a "↩ button reply" affordance).
    */
   interactive_reply_id?: string;
+  /** Meta's error detail on a 'failed' status — migration 025. */
+  error_code?: string | null;
+  error_title?: string | null;
+  error_detail?: string | null;
+  error_raw?: unknown;
 }
 
 export type ReactionActor = 'customer' | 'agent';
@@ -367,6 +372,10 @@ export interface BroadcastRecipient {
   read_at?: string;
   replied_at?: string;
   error_message?: string;
+  /** Meta's error title/detail/raw on an async 'failed' status — migration 025. */
+  error_title?: string | null;
+  error_detail?: string | null;
+  error_raw?: unknown;
   /**
    * Meta's message id, persisted when the broadcast send succeeds so
    * the webhook can mirror status updates back onto the recipient row.

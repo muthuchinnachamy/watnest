@@ -29,6 +29,8 @@
   },
   "scripts": {
     "dev": "next dev",
+    "worker:dev": "npx tsx scripts/broadcast-worker-dev.ts",
+    "check:env": "npx tsx scripts/check-env.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

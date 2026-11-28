@@ -95,6 +95,14 @@ secret (`CRON_SECRET` — see `.env.local.example`) sent as the
 | `/api/automations/cron` | `GET` | every 1-5 minutes | Resumes automations paused on a Wait step. Required if any automation uses Wait. |
 | `/api/flows/cron` | `GET` | every 5-60 minutes | Times out abandoned Flow runs. Required if you use Flows with a timeout fallback. |
 
+**Local development**: there's no cron pinger on your machine either, so
+queued/scheduled broadcasts just sit there until something hits the
+worker. Run `npm run worker:dev` alongside `npm run dev` — it POSTs
+`/api/whatsapp/broadcast/worker` every 15 seconds with the
+`x-cron-secret` header, using `CRON_SECRET` from `.env.local`, until
+you Ctrl+C it. Set a `CRON_SECRET` in `.env.local` first (any string —
+it only needs to match between the script and the route).
+
 Pick any one of these to trigger them — they're plain HTTP endpoints,
 so anything that can make a scheduled request works:
 

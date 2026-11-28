@@ -43,6 +43,15 @@ interface AuthContextValue {
    * and may take the "not opted in" branch incorrectly.
    */
   profileLoading: boolean;
+  /**
+   * PLATFORM_ADMIN_EMAILS membership (M1-2) — not derived from
+   * `profile.role`, which migration 024 used and this supersedes.
+   * Starts false and flips once /api/admin/whoami resolves; chrome
+   * that gates on it (sidebar "Admin" link, header business switcher)
+   * just renders a beat later for everyone, same tradeoff as
+   * profileLoading.
+   */
+  isPlatformAdmin: boolean;
   signOut: () => Promise<void>;
   /** Re-fetch the current user's profile row — call after a save from
    *  the settings form so header/sidebar reflect the change without a
@@ -60,6 +69,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   // Tracked separately from `loading`. The session settles fast (one
   // local cookie read); the profile fetch crosses the network and
@@ -107,6 +117,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const fetchIsPlatformAdmin = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/whoami");
+      if (!res.ok) return;
+      const body = await res.json();
+      setIsPlatformAdmin(!!body.isAdmin);
+    } catch {
+      // Chrome-only flag — a failed check just keeps admin UI hidden.
+    }
+  }, []);
+
   useEffect(() => {
     const supabase = createClient();
     let mounted = true;
@@ -138,6 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // profile enriches async. Callers that need to branch on
           // profile data gate on `profileLoading` instead.
           fetchProfile(currentUser.id);
+          fetchIsPlatformAdmin();
         } else {
           // No user → no profile to load. Flip profileLoading off so
           // pages that gate on it don't wait forever on the logged-out
@@ -163,9 +185,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (currentUser) {
         fetchProfile(currentUser.id);
+        fetchIsPlatformAdmin();
       } else {
         setProfile(null);
         setProfileLoading(false);
+        setIsPlatformAdmin(false);
       }
 
       setLoading(false);
@@ -183,6 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await supabase.auth.signOut();
     setUser(null);
     setProfile(null);
+    setIsPlatformAdmin(false);
     window.location.href = "/login";
   }, []);
 
@@ -193,7 +218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, profile, loading, profileLoading, signOut, refreshProfile }}
+      value={{ user, profile, isPlatformAdmin, loading, profileLoading, signOut, refreshProfile }}
     >
       {children}
     </AuthContext.Provider>
@@ -212,6 +237,7 @@ export function useAuth(): AuthContextValue {
     return {
       user: null,
       profile: null,
+      isPlatformAdmin: false,
       loading: false,
       profileLoading: false,
       signOut: async () => {

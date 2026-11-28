@@ -70,15 +70,14 @@ interface SidebarProps {
 
 export function Sidebar({ open = false, onClose }: SidebarProps) {
   const pathname = usePathname();
-  const { profile, signOut } = useAuth();
+  const { profile, isPlatformAdmin, signOut } = useAuth();
   const totalUnread = useTotalUnread();
 
-  // Platform-admin-only cross-business view (migration 024) — never
-  // shown to a regular shop-owner account.
-  const items: NavItem[] =
-    profile?.role === "admin"
-      ? [...navItems, { href: "/admin/businesses", label: "Admin", icon: ShieldCheck }]
-      : navItems;
+  // Platform-admin-only cross-business view (M1-2, PLATFORM_ADMIN_EMAILS)
+  // — never shown to a regular shop-owner account.
+  const items: NavItem[] = isPlatformAdmin
+    ? [...navItems, { href: "/admin/businesses", label: "Admin", icon: ShieldCheck }]
+    : navItems;
 
   // Close the drawer when route changes — users opened it to navigate,
   // so once they pick a destination the drawer should get out of the way.
