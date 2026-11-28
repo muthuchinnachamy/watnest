@@ -28,12 +28,18 @@ export function TeamPanel() {
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [inviting, setInviting] = useState(false);
+  const [plan, setPlan] = useState<string | null>(null);
+  const [staffLimit, setStaffLimit] = useState<number | null>(null);
+  const [canInviteMore, setCanInviteMore] = useState(true);
 
   async function fetchRoster() {
     const res = await fetch('/api/business/staff');
     if (!res.ok) return;
     const body = await res.json();
     setMembers(body.members);
+    setPlan(body.plan ?? null);
+    setStaffLimit(body.staff_limit ?? null);
+    setCanInviteMore(body.can_invite_more ?? true);
   }
 
   useEffect(() => {
@@ -67,30 +73,46 @@ export function TeamPanel() {
     <div className="space-y-6">
       <Card className="border-slate-800 bg-slate-900">
         <CardContent className="p-5">
-          <h3 className="text-sm font-semibold text-white">Invite staff</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-white">Invite staff</h3>
+            {staffLimit !== null && (
+              <Badge variant="outline" className="border-slate-700 text-slate-400 capitalize">
+                {plan} · up to {staffLimit} staff
+              </Badge>
+            )}
+          </div>
           <p className="mt-1 text-xs text-slate-400">
             Staff can use the inbox, contacts and redeem — not settings or billing.
           </p>
-          <form onSubmit={handleInvite} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex flex-1 flex-col gap-1.5">
-              <Label htmlFor="staff-name">Name</Label>
-              <Input id="staff-name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+          {!canInviteMore ? (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
+              <p className="text-xs text-amber-300">
+                You&apos;ve reached your {plan} plan&apos;s staff limit ({staffLimit}).
+              </p>
+              <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">Upgrade</Badge>
             </div>
-            <div className="flex flex-1 flex-col gap-1.5">
-              <Label htmlFor="staff-email">Email</Label>
-              <Input
-                id="staff-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-            <Button type="submit" disabled={inviting}>
-              <UserPlus className="size-4" />
-              {inviting ? 'Inviting…' : 'Invite'}
-            </Button>
-          </form>
+          ) : (
+            <form onSubmit={handleInvite} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="flex flex-1 flex-col gap-1.5">
+                <Label htmlFor="staff-name">Name</Label>
+                <Input id="staff-name" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+              </div>
+              <div className="flex flex-1 flex-col gap-1.5">
+                <Label htmlFor="staff-email">Email</Label>
+                <Input
+                  id="staff-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <Button type="submit" disabled={inviting}>
+                <UserPlus className="size-4" />
+                {inviting ? 'Inviting…' : 'Invite'}
+              </Button>
+            </form>
+          )}
         </CardContent>
       </Card>
 

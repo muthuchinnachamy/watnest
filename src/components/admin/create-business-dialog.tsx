@@ -26,27 +26,58 @@ import {
 const BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder', 'other'] as const;
 const PLANS = ['starter', 'growth', 'pro'] as const;
 
-export function CreateBusinessDialog({ onCreated }: { onCreated: () => void }) {
+export interface CreateBusinessInitialValues {
+  name?: string;
+  type?: string;
+  city?: string;
+  ownerName?: string;
+  ownerPhone?: string;
+  ownerEmail?: string;
+  plan?: string;
+}
+
+interface CreatedBusiness {
+  id: string;
+  name: string;
+}
+
+export function CreateBusinessDialog({
+  onCreated,
+  initialValues,
+  trigger,
+}: {
+  onCreated: (business?: CreatedBusiness) => void;
+  /** Pre-fills the form — used by /admin/leads' "Convert to business"
+   *  action to carry over the lead's name/phone/business type/area. */
+  initialValues?: CreateBusinessInitialValues;
+  /** Overrides the default "Create business" button as the dialog's opener. */
+  trigger?: React.ReactElement;
+}) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [name, setName] = useState('');
-  const [type, setType] = useState<string>('dress');
-  const [city, setCity] = useState('');
-  const [ownerName, setOwnerName] = useState('');
-  const [ownerPhone, setOwnerPhone] = useState('');
-  const [ownerEmail, setOwnerEmail] = useState('');
-  const [plan, setPlan] = useState<string>('starter');
+  const [name, setName] = useState(initialValues?.name ?? '');
+  const [type, setType] = useState<string>(initialValues?.type ?? 'dress');
+  const [city, setCity] = useState(initialValues?.city ?? '');
+  const [ownerName, setOwnerName] = useState(initialValues?.ownerName ?? '');
+  const [ownerPhone, setOwnerPhone] = useState(initialValues?.ownerPhone ?? '');
+  const [ownerEmail, setOwnerEmail] = useState(initialValues?.ownerEmail ?? '');
+  const [plan, setPlan] = useState<string>(initialValues?.plan ?? 'starter');
   const [logo, setLogo] = useState<File | null>(null);
 
   function reset() {
-    setName('');
-    setType('dress');
-    setCity('');
-    setOwnerName('');
-    setOwnerPhone('');
-    setOwnerEmail('');
-    setPlan('starter');
+    setName(initialValues?.name ?? '');
+    setType(initialValues?.type ?? 'dress');
+    setCity(initialValues?.city ?? '');
+    setOwnerName(initialValues?.ownerName ?? '');
+    setOwnerPhone(initialValues?.ownerPhone ?? '');
+    setOwnerEmail(initialValues?.ownerEmail ?? '');
+    setPlan(initialValues?.plan ?? 'starter');
     setLogo(null);
+  }
+
+  function handleOpenChange(next: boolean) {
+    setOpen(next);
+    if (next) reset();
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -70,17 +101,16 @@ export function CreateBusinessDialog({ onCreated }: { onCreated: () => void }) {
         return;
       }
       toast.success(`${name} created — owner invite sent to ${ownerEmail}`);
-      reset();
       setOpen(false);
-      onCreated();
+      onCreated(body.business);
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button><Plus className="size-4" />Create business</Button>} />
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogTrigger render={trigger ?? <Button><Plus className="size-4" />Create business</Button>} />
       <DialogContent className="bg-slate-900 text-slate-100 ring-slate-700">
         <DialogHeader>
           <DialogTitle>Create business</DialogTitle>

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // vi.mock factories are hoisted above imports, so any state they close
 // over must be created via vi.hoisted() rather than a plain top-level
@@ -65,6 +65,11 @@ const state = vi.hoisted(() => ({
     demo: "user-1",
     otherbiz: "user-2",
   } as Record<string, string>,
+  // M1-5 lead pipeline — one in-memory `leads` row, plus every
+  // upsert/update payload the webhook issued against it.
+  leadRow: null as Record<string, unknown> | null,
+  leadUpserts: [] as Record<string, unknown>[],
+  leadUpdates: [] as Record<string, unknown>[],
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
@@ -76,6 +81,9 @@ const engineSendTextMock = vi.hoisted(() =>
 );
 const handleButtonTapMock = vi.hoisted(() =>
   vi.fn(async (): Promise<{ handled: boolean; action?: string }> => ({ handled: false })),
+);
+const engineSendInteractiveListMock = vi.hoisted(() =>
+  vi.fn(async () => ({ whatsapp_message_id: "fake-list-msg-id" })),
 );
 
 vi.mock("@/lib/automations/engine", () => ({
@@ -98,6 +106,7 @@ vi.mock("@/lib/automations/meta-send", () => ({
   engineSendText: engineSendTextMock,
   engineSendTemplate: vi.fn(),
   engineSendVideo: vi.fn().mockResolvedValue({ whatsapp_message_id: "fake-video-msg-id" }),
+  engineSendInteractiveList: engineSendInteractiveListMock,
 }));
 
 // Real decrypt() expects the GCM `iv:ct:tag` format — irrelevant to this
@@ -558,6 +567,52 @@ vi.mock("@supabase/supabase-js", () => ({
           };
           return couponObj;
         }
+        case "app_media":
+          // resolveDemoVideoRef's cache lookup — no cached id, so the
+          // greeting flow falls back to the public Storage link
+          // (uploadFromDisk has no real file to read in this test
+          // env), landing on outcome 'demo_sent' either way.
+          return chainable({ data: null, error: null });
+        case "leads": {
+          // M1-5 lead pipeline — one in-memory row per test, filter-
+          // blind (good enough at this route-level: the exact guarded-
+          // update semantics are covered by lead-capture-webhook.test.ts).
+          let upsertPayload: Record<string, unknown> | undefined;
+          let updatePayload: Record<string, unknown> | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: () => obj,
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: (payload: unknown) => {
+              updatePayload = payload as Record<string, unknown>;
+              return obj;
+            },
+            insert: () => obj,
+            upsert: (payload: unknown) => {
+              upsertPayload = payload as Record<string, unknown>;
+              return obj;
+            },
+            then: (resolve, reject) => {
+              if (upsertPayload) {
+                state.leadUpserts.push(upsertPayload);
+                state.leadRow = { id: "lead-1", stage: "new", ...state.leadRow, ...upsertPayload };
+                return Promise.resolve({ data: { id: "lead-1" }, error: null }).then(resolve, reject);
+              }
+              if (updatePayload) {
+                state.leadUpdates.push(updatePayload);
+                state.leadRow = { ...state.leadRow, ...updatePayload };
+                return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+              }
+              return Promise.resolve({ data: state.leadRow, error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
         default:
           throw new Error(`unexpected table in test: ${table}`);
       }
@@ -727,6 +782,102 @@ function makeButtonWebhookPayload(messageId: string, payload: string, buttonText
   };
 }
 
+function makeInteractiveReplyPayload(messageId: string, replyId: string, title = "Dress") {
+  return {
+    entry: [
+      {
+        id: "waba-1",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { display_phone_number: "919876543210", phone_number_id: "pnid-1" },
+              contacts: [{ profile: { name: "Test Customer" }, wa_id: "919876543210" }],
+              messages: [
+                {
+                  id: messageId,
+                  from: "919876543210",
+                  timestamp: String(Math.floor(Date.now() / 1000)),
+                  type: "interactive",
+                  interactive: { type: "list_reply" as const, list_reply: { id: replyId, title } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe("processWebhook — M1-5 lead pipeline (Watnest Demo business only)", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.couponInsertCount = 0;
+    state.leadRow = null;
+    state.leadUpserts = [];
+    state.leadUpdates = [];
+    engineSendInteractiveListMock.mockClear();
+    engineSendTextMock.mockClear();
+  });
+
+  afterEach(() => {
+    delete process.env.DEMO_BUSINESS_ID;
+  });
+
+  it("a plain 'hi' on the Watnest Demo business creates a lead and asks the business-type question", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    await processWebhook(makeWebhookPayload("wamid.LEAD_HI_1", "hi"));
+
+    expect(state.leadUpserts).toHaveLength(1);
+    expect(state.leadUpserts[0]).toMatchObject({ source_tag: null, capture_step: "awaiting_business_type" });
+    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("the same greeting on a non-demo business never touches the leads table", async () => {
+    // DEMO_BUSINESS_ID left unset — business-1 is NOT the demo business.
+    await processWebhook(makeWebhookPayload("wamid.LEAD_HI_2", "hello"));
+
+    expect(state.leadUpserts).toHaveLength(0);
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
+  });
+
+  it("OFFERS #expo on the Watnest Demo business routes to the lead flow, not the coupon flow", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    await processWebhook(makeWebhookPayload("wamid.LEAD_EXPO_1", "OFFERS #expo"));
+
+    expect(state.couponInsertCount).toBe(0);
+    expect(state.leadUpserts).toHaveLength(1);
+    expect(state.leadUpserts[0]).toMatchObject({ source_tag: "expo" });
+    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("tapping the business-type list records the type and asks for the area", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_business_type" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.LEAD_TYPE_1", "lead_type_dress", "Dress"));
+
+    expect(state.leadUpdates).toContainEqual(
+      expect.objectContaining({ business_type: "dress", capture_step: "awaiting_area" }),
+    );
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/area/i) }));
+  });
+
+  it("a free-text area answer records it and sends the captured-lead reply", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_area" };
+
+    await processWebhook(makeWebhookPayload("wamid.LEAD_AREA_1", "Chennai"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ area: "Chennai", capture_step: "done" }));
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("Our team will call you shortly") }),
+    );
+  });
+});
+
 describe("processWebhook — T8 button-action dispatch", () => {
   beforeEach(() => {
     state.messageIdSeen.clear();
@@ -893,6 +1044,15 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     state.contact.opt_in_status = "pending";
     state.contact.opt_in_source = null;
     state.contact.opt_in_channel = null;
+    // "OFFERS #demo" only routes to the greeting/lead flow (M1-5) on
+    // the configured Watnest Demo business — business-1, for every
+    // test in this file. 'counter'/'poster'/etc. are unaffected since
+    // 'demo' is the only tag here that's also a lead-source tag.
+    process.env.DEMO_BUSINESS_ID = "business-1";
+  });
+
+  afterEach(() => {
+    delete process.env.DEMO_BUSINESS_ID;
   });
 
   it("a new contact sending OFFERS #counter opts in with source=qr, channel=counter, gets tagged, and is welcomed", async () => {

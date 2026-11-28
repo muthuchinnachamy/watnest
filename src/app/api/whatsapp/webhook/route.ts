@@ -20,6 +20,13 @@ import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
 import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
 import { handleGreetingMessage, recordDemoProspect } from '@/lib/contacts/demo-greeting-webhook'
 import { engineSendText } from '@/lib/automations/meta-send'
+import { isDemoBusiness } from '@/lib/leads/demo-business'
+import { isLeadSourceTag, type LeadSourceTag } from '@/lib/leads/lead-capture'
+import {
+  upsertLeadAndAskBusinessType,
+  handleLeadTypeReply,
+  handleLeadAreaReply,
+} from '@/lib/leads/lead-capture-webhook'
 
 const DEMO_VIDEO_PATH = join(process.cwd(), 'public', 'demo', 'watnest-demo.mp4')
 const DEMO_VIDEO_STORAGE_PATH = 'demo/watnest-demo.mp4'
@@ -832,6 +839,27 @@ async function processMessage(
   }
 
   // ============================================================
+  // M1-5 lead pipeline: a tap on the "what kind of business?"
+  // interactive list sent after the demo video. Checked right after
+  // the template-button tap above and before anything else — same
+  // reasoning: a structured reply id, not customer-typed text, must
+  // never be misread as a STOP/opt-in keyword. Only wired on the
+  // Watnest Demo business number.
+  // ============================================================
+  if (isDemoBusiness(config.business_id) && message.type === 'interactive' && interactiveReplyId) {
+    const leadResult = await handleLeadTypeReply({
+      db: supabaseAdmin(),
+      userId,
+      businessId: config.business_id,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      interactiveReplyId,
+    })
+    if (leadResult.handled) return
+    // else: not a lead-type reply id (or no lead awaiting one) — fall through.
+  }
+
+  // ============================================================
   // Built-in consent keywords (STOP/START, English + Tamil) + QR
   // standee opt-in ("OFFERS #<source>", T4).
   //
@@ -849,6 +877,22 @@ async function processMessage(
   // than load-bearing, but it's what's asked for and it's free.
   // ============================================================
   if (contentText) {
+    // M1-5 lead pipeline: the free-text answer to "Which area are you
+    // in?" — checked first so it's never misread as a STOP/opt-in
+    // keyword or a QR tag. A no-op (handled:false) for every contact
+    // who isn't mid-way through the business-type/area sequence.
+    if (isDemoBusiness(config.business_id)) {
+      const areaResult = await handleLeadAreaReply({
+        db: supabaseAdmin(),
+        userId,
+        businessId: config.business_id,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        text: contentText,
+      })
+      if (areaResult.handled) return
+    }
+
     const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
     const consentClassification = classifyConsentKeyword(
       contentText,
@@ -899,13 +943,17 @@ async function processMessage(
 
       const ownsTag = tag !== null && tagOwner?.userId === userId
 
-      // "OFFERS #demo" is this flow's dedicated QR source — route it
-      // to the greeting/demo-video sequence instead of the QR
-      // module's own welcome-code reply, but only when THIS business
-      // is the one that registered 'demo' as its own tag ("the demo
-      // business"). Any other business receiving "OFFERS #demo"
-      // falls through to the normal unknown/owned-tag handling below.
-      if (ownsTag && tag === 'demo') {
+      // "OFFERS #demo" / "#expo" / "#paper" / "#web" are Watnest's own
+      // lead-gen QR sources (standee, flyer, trade-expo badge, website
+      // CTA) — routed to the greeting/demo-video + lead-capture
+      // sequence instead of the QR module's own welcome-code reply.
+      // Gated on demo_business_id (M1-3 item 5 / M1-5 item 3), not
+      // consent_settings.qr_tag ownership: these four tags only ever
+      // mean "lead for Watnest itself" when they land on the Watnest
+      // Demo business's own number. Any other business receiving one
+      // of these falls through to the normal unknown/owned-tag coupon
+      // handling below.
+      if (isDemoBusiness(config.business_id) && isLeadSourceTag(tag)) {
         // No coupon for this source — tag + consent record it as a
         // keyword-sourced demo lead (distinct from a genuine QR
         // shop-discount opt-in, which uses source='qr' below), then run
@@ -922,6 +970,18 @@ async function processMessage(
           uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
           publicLinkFallback: demoVideoPublicLink(),
         })
+        if (greetingResult.outcome === 'demo_sent') {
+          await upsertLeadAndAskBusinessType({
+            db: supabaseAdmin(),
+            userId,
+            businessId: config.business_id,
+            contactId: contactRecord.id,
+            conversationId: conversation.id,
+            name: contactRecord.name ?? contactName,
+            phone: senderPhone,
+            sourceTag: tag as LeadSourceTag,
+          })
+        }
         if (greetingResult.handled) return
       }
 
@@ -962,6 +1022,20 @@ async function processMessage(
       uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
       publicLinkFallback: demoVideoPublicLink(),
     })
+    if (greetingResult.outcome === 'demo_sent' && isDemoBusiness(config.business_id)) {
+      // Plain "hi"/"hello" greeting with no QR tag — still a lead for
+      // Watnest itself, just with no source tag to record.
+      await upsertLeadAndAskBusinessType({
+        db: supabaseAdmin(),
+        userId,
+        businessId: config.business_id,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        name: contactRecord.name ?? contactName,
+        phone: senderPhone,
+        sourceTag: null,
+      })
+    }
     if (greetingResult.handled) return
 
     if (consentClassification === 'opt_in') {

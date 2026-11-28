@@ -1,4 +1,11 @@
-import { sendTextMessage, sendTemplateMessage, sendImageMessage, sendVideoMessage } from '@/lib/whatsapp/meta-api'
+import {
+  sendTextMessage,
+  sendTemplateMessage,
+  sendImageMessage,
+  sendVideoMessage,
+  sendInteractiveList,
+  type InteractiveListSection,
+} from '@/lib/whatsapp/meta-api'
 import { sendTemplateWithFallbacks } from '@/lib/broadcasts/template-send'
 import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
 import {
@@ -54,6 +61,15 @@ interface SendVideoArgs {
   caption?: string
 }
 
+interface SendInteractiveListArgs {
+  userId: string
+  conversationId: string
+  contactId: string
+  bodyText: string
+  buttonLabel: string
+  sections: InteractiveListSection[]
+}
+
 export async function engineSendText(args: SendTextArgs): Promise<{ whatsapp_message_id: string }> {
   return sendViaMeta({ ...args, kind: 'text' })
 }
@@ -76,11 +92,18 @@ export async function engineSendVideo(
   return sendViaMeta({ ...args, kind: 'video' })
 }
 
+export async function engineSendInteractiveList(
+  args: SendInteractiveListArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  return sendViaMeta({ ...args, kind: 'interactive_list' })
+}
+
 type SendInput =
   | (SendTextArgs & { kind: 'text' })
   | (SendTemplateArgs & { kind: 'template' })
   | (SendImageArgs & { kind: 'image' })
   | (SendVideoArgs & { kind: 'video' })
+  | (SendInteractiveListArgs & { kind: 'interactive_list' })
 
 async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
@@ -152,6 +175,17 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       })
       return r.messageId
     }
+    if (input.kind === 'interactive_list') {
+      const r = await sendInteractiveList({
+        phoneNumberId: client.phoneNumberId,
+        accessToken,
+        to: phone,
+        bodyText: input.bodyText,
+        buttonLabel: input.buttonLabel,
+        sections: input.sections,
+      })
+      return r.messageId
+    }
     const r = await sendTextMessage({
       phoneNumberId: client.phoneNumberId,
       accessToken,
@@ -190,13 +224,23 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // Meta message id. sender_type='bot' distinguishes automation sends
   // from manual agent sends.
   const content_type =
-    input.kind === 'template' ? 'template' : input.kind === 'image' ? 'image' : input.kind === 'video' ? 'video' : 'text'
+    input.kind === 'template'
+      ? 'template'
+      : input.kind === 'image'
+        ? 'image'
+        : input.kind === 'video'
+          ? 'video'
+          : input.kind === 'interactive_list'
+            ? 'interactive'
+            : 'text'
   const content_text =
     input.kind === 'text'
       ? input.text
       : input.kind === 'image' || input.kind === 'video'
         ? input.caption ?? null
-        : null
+        : input.kind === 'interactive_list'
+          ? input.bodyText
+          : null
   const template_name = input.kind === 'template' ? input.templateName : null
   const media_url =
     input.kind === 'image' ? input.imageUrl : input.kind === 'video' && 'link' in input.video ? input.video.link : null
@@ -227,7 +271,9 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
             ? input.caption || '[image]'
             : input.kind === 'video'
               ? input.caption || '[video]'
-              : input.text,
+              : input.kind === 'interactive_list'
+                ? input.bodyText
+                : input.text,
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })

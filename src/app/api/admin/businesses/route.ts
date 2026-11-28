@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { isPlatformAdminEmail } from '@/lib/admin/platform-admin'
 import { inviteBusinessMember } from '@/lib/business/invite'
+import { isTrialEndingSoon } from '@/lib/plans/features'
 
 const BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder', 'other'] as const
 const PLANS = ['starter', 'growth', 'pro'] as const
@@ -101,6 +102,10 @@ export async function GET() {
         plan: biz.plan,
         status: biz.status,
         trial_ends_at: biz.trial_ends_at,
+        // M1-5 item 2: "3 days before trial_ends_at, notify the
+        // platform admin (admin list badge)" — no cron/email, this
+        // list IS the notification surface.
+        trial_ending_soon: isTrialEndingSoon(biz),
         created_at: biz.created_at,
         owner: ownerProfile ? { full_name: ownerProfile.full_name, email: ownerProfile.email } : null,
         whatsapp_account: account

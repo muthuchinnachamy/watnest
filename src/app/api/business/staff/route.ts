@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { inviteBusinessMember } from '@/lib/business/invite'
+import { canInviteStaff, maxStaff, type BusinessPlanContext } from '@/lib/plans/features'
 
 const inviteStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -28,9 +29,23 @@ async function requireOwnBusiness(): Promise<{ userId: string; businessId: strin
   return { userId: user.id, businessId: membership.business_id as string }
 }
 
+async function loadPlanContext(
+  db: ReturnType<typeof supabaseAdmin>,
+  businessId: string,
+): Promise<BusinessPlanContext> {
+  const { data: biz } = await db
+    .from('businesses')
+    .select('plan, status, trial_ends_at')
+    .eq('id', businessId)
+    .single()
+  return biz as BusinessPlanContext
+}
+
 /**
  * GET /api/business/staff — the owner's team roster (M1-2 item 4:
- * "Owner can invite staff").
+ * "Owner can invite staff"), plus the plan's staff-seat limit (M1-5
+ * item 1) so the UI can lock the invite form with an "Upgrade" badge
+ * once the seat cap is hit.
  */
 export async function GET() {
   const caller = await requireOwnBusiness()
@@ -49,6 +64,9 @@ export async function GET() {
     : { data: [] }
   const profileByUserId = new Map((profiles ?? []).map((p) => [p.user_id as string, p]))
 
+  const planContext = await loadPlanContext(db, caller.businessId)
+  const staffCount = (roster ?? []).filter((r) => r.role === 'staff').length
+
   return NextResponse.json({
     members: (roster ?? []).map((r) => ({
       user_id: r.user_id,
@@ -57,6 +75,9 @@ export async function GET() {
       full_name: profileByUserId.get(r.user_id as string)?.full_name ?? null,
       email: profileByUserId.get(r.user_id as string)?.email ?? null,
     })),
+    plan: planContext.plan,
+    staff_limit: maxStaff(planContext),
+    can_invite_more: canInviteStaff(planContext, staffCount),
   })
 }
 
@@ -78,6 +99,20 @@ export async function POST(request: NextRequest) {
   }
 
   const db = supabaseAdmin()
+
+  const planContext = await loadPlanContext(db, caller.businessId)
+  const { count: staffCount } = await db
+    .from('business_users')
+    .select('user_id', { count: 'exact', head: true })
+    .eq('business_id', caller.businessId)
+    .eq('role', 'staff')
+  if (!canInviteStaff(planContext, staffCount ?? 0)) {
+    return NextResponse.json(
+      { error: `Your ${planContext.plan} plan allows ${maxStaff(planContext)} staff login(s). Upgrade to invite more.` },
+      { status: 403 },
+    )
+  }
+
   const result = await inviteBusinessMember({
     db,
     businessId: caller.businessId,

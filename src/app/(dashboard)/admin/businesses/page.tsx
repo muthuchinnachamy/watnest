@@ -22,6 +22,7 @@ interface AdminBusinessRow {
   plan: string;
   status: string;
   trial_ends_at: string | null;
+  trial_ending_soon: boolean;
   created_at: string;
   owner: { full_name: string; email: string } | null;
   whatsapp_account: {
@@ -86,7 +87,14 @@ export default function AdminBusinessesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">Businesses</h1>
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
+            Businesses
+            {rows && rows.some((r) => r.trial_ending_soon) && (
+              <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">
+                {rows.filter((r) => r.trial_ending_soon).length} trial{rows.filter((r) => r.trial_ending_soon).length === 1 ? '' : 's'} ending soon
+              </Badge>
+            )}
+          </h1>
           <p className="mt-1 text-sm text-slate-400">
             Every business on the platform — owner, plan, WhatsApp account and onboarding progress.
           </p>
@@ -154,6 +162,9 @@ export default function AdminBusinessesPage() {
                 </TableCell>
                 <TableCell className="text-slate-400">
                   {row.trial_ends_at ? new Date(row.trial_ends_at).toLocaleDateString() : '—'}
+                  {row.trial_ending_soon && (
+                    <Badge className="ml-2 bg-amber-500/20 text-amber-300 border-amber-500/30">Ending soon</Badge>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
+import { useBusinessRole } from "@/hooks/use-business-role";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import {
   LayoutDashboard,
@@ -21,6 +22,8 @@ import {
   Ticket,
   MousePointerClick,
   ShieldCheck,
+  UserPlus,
+  FileBarChart,
 } from "lucide-react";
 import {
   Avatar,
@@ -54,6 +57,9 @@ const navItems: NavItem[] = [
   { href: "/broadcasts", label: "Broadcasts", icon: Radio },
   { href: "/responses", label: "Responses", icon: MousePointerClick },
   { href: "/redeem", label: "Redeem", icon: Ticket },
+  // T9: owner-only — filtered out for staff below. Platform admins
+  // reach a business's report via /admin/businesses/[id] instead.
+  { href: "/reports", label: "Reports", icon: FileBarChart },
   { href: "/automations", label: "Automations", icon: Zap },
   { href: "/flows", label: "Flows", icon: Workflow, beta: true },
 ];
@@ -71,13 +77,20 @@ interface SidebarProps {
 export function Sidebar({ open = false, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { profile, isPlatformAdmin, signOut } = useAuth();
+  const { role } = useBusinessRole();
   const totalUnread = useTotalUnread();
 
   // Platform-admin-only cross-business view (M1-2, PLATFORM_ADMIN_EMAILS)
   // — never shown to a regular shop-owner account.
-  const items: NavItem[] = isPlatformAdmin
-    ? [...navItems, { href: "/admin/businesses", label: "Admin", icon: ShieldCheck }]
-    : navItems;
+  const items: NavItem[] = (
+    isPlatformAdmin
+      ? [
+          ...navItems,
+          { href: "/admin/businesses", label: "Admin", icon: ShieldCheck },
+          { href: "/admin/leads", label: "Leads", icon: UserPlus },
+        ]
+      : navItems
+  ).filter((item) => item.href !== "/reports" || role === "owner");
 
   // Close the drawer when route changes — users opened it to navigate,
   // so once they pick a destination the drawer should get out of the way.
@@ -113,7 +126,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         aria-label="Close menu"
         onClick={onClose}
         className={cn(
-          "fixed inset-0 z-30 bg-slate-950/70 backdrop-blur-sm transition-opacity lg:hidden",
+          "fixed inset-0 z-30 bg-slate-950/70 backdrop-blur-sm transition-opacity lg:hidden print:hidden",
           open
             ? "pointer-events-auto opacity-100"
             : "pointer-events-none opacity-0",
@@ -123,7 +136,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
       <aside
         className={cn(
           // Mobile: fixed drawer that slides in from the left.
-          "fixed inset-y-0 left-0 z-40 flex h-full w-64 flex-col border-r border-slate-800 bg-slate-900",
+          "fixed inset-y-0 left-0 z-40 flex h-full w-64 flex-col border-r border-slate-800 bg-slate-900 print:hidden",
           "transition-transform duration-200 ease-out will-change-transform",
           open ? "translate-x-0" : "-translate-x-full",
           // Desktop: static, always visible — reset all the mobile framing.
