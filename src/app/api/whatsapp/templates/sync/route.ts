@@ -1,7 +1,8 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
+import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { requireBusinessAccess, resolveOwnerUserId } from '@/lib/business/access'
 
 /**
  * Sync message templates from Meta → local message_templates table.
@@ -29,6 +30,16 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
  *   - Locally-created templates (no Meta counterpart) are NOT deleted —
  *     they remain visible so the user can notice drift and clean up
  *     manually.
+ *
+ * businessId-aware (M1-4 follow-up), same gate as create-standard:
+ * optional JSON body `{ businessId }` — the caller's own business
+ * when omitted (owner path), or any business for a platform admin
+ * (see requireBusinessAccess). message_templates is user_id-scoped,
+ * not business_id-scoped, so an admin acting on someone else's
+ * business resolves that business's owner's user_id first
+ * (resolveOwnerUserId) and writes/reads under that id, through the
+ * service-role client — the session client's RLS would otherwise
+ * reject writing rows owned by a different user_id.
  */
 
 const META_API_VERSION = 'v21.0'
@@ -84,7 +95,7 @@ function normalizeStatus(
   }
 }
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
     const supabase = await createClient()
 
@@ -97,16 +108,35 @@ export async function POST() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
+    const requestBody = await request.json().catch(() => ({}))
+    const requestedBusinessId =
+      typeof requestBody?.businessId === 'string' ? requestBody.businessId : null
+
+    const caller = await requireBusinessAccess(supabase, user, requestedBusinessId)
+    if (!caller) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+
     // Phase 1 — never a direct whatsapp_config lookup here; resolve
     // through account-resolver.ts (the only place a token is read),
     // using the service-role client since the token columns are
     // REVOKEd from the authenticated role (migration 023).
     const admin = supabaseAdmin()
+
+    const targetUserId = caller.isPlatformAdmin
+      ? await resolveOwnerUserId(admin, caller.businessId)
+      : caller.userId
+    if (!targetUserId) {
+      return NextResponse.json(
+        { error: 'This business has no owner to attach templates to.' },
+        { status: 400 },
+      )
+    }
+
     let accessToken: string
     let wabaId: string | null
     try {
-      const businessId = await getBusinessIdForUser(admin, user.id)
-      const client = await getWhatsAppClient(admin, { businessId })
+      const client = await getWhatsAppClient(admin, { businessId: caller.businessId })
       accessToken = client.token
       wabaId = client.wabaId
     } catch {
@@ -177,7 +207,7 @@ export async function POST() {
       const footer = (t.components ?? []).find((c) => c.type === 'FOOTER')
 
       const row = {
-        user_id: user.id,
+        user_id: targetUserId,
         // Templates are approved per-WABA in Meta — every phone number
         // under this WABA shares this same catalog, so a future second
         // account on a different WABA can't cross-contaminate these rows.
@@ -193,10 +223,14 @@ export async function POST() {
         updated_at: new Date().toISOString(),
       }
 
-      const { data: existing, error: lookupErr } = await supabase
+      // Service-role client (not the session client) — required for
+      // the admin path, which writes rows owned by targetUserId, not
+      // the caller's own auth.uid(); using it unconditionally (owner
+      // path included) keeps this one code path instead of two.
+      const { data: existing, error: lookupErr } = await admin
         .from('message_templates')
         .select('id')
-        .eq('user_id', user.id)
+        .eq('user_id', targetUserId)
         .eq('waba_id', wabaId)
         .eq('name', t.name)
         .eq('language', t.language)
@@ -212,7 +246,7 @@ export async function POST() {
       }
 
       if (existing?.id) {
-        const { error: updErr } = await supabase
+        const { error: updErr } = await admin
           .from('message_templates')
           .update(row)
           .eq('id', existing.id)
@@ -226,7 +260,7 @@ export async function POST() {
           updated++
         }
       } else {
-        const { error: insErr } = await supabase
+        const { error: insErr } = await admin
           .from('message_templates')
           .insert(row)
         if (insErr) {

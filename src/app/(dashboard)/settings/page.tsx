@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode } from 'lucide-react';
+import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
@@ -12,15 +12,23 @@ import { SessionsCard } from '@/components/settings/sessions-card';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { ConsentSettingsPanel } from '@/components/settings/consent-settings-panel';
 import { QrOptInPanel } from '@/components/settings/qr-optin-panel';
+import { TeamPanel } from '@/components/settings/team-panel';
+import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
+import { OffersPanel } from '@/components/settings/offers-panel';
+import { useBusinessRole } from '@/hooks/use-business-role';
+import { canAccessSettings } from '@/lib/business/roles';
 
 const TAB_VALUES = [
   'profile',
   'whatsapp',
+  'connect-number',
   'templates',
   'tags',
   'consent',
   'qr-optin',
+  'offers',
   'appearance',
+  'team',
 ] as const;
 type TabValue = (typeof TAB_VALUES)[number];
 
@@ -31,6 +39,7 @@ function isTabValue(v: string | null): v is TabValue {
 export default function SettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { role, businessId, loading: roleLoading } = useBusinessRole();
 
   // The URL is the single source of truth for the active tab — no
   // local state, no sync effect. A previous revision duplicated this
@@ -44,6 +53,28 @@ export default function SettingsPage() {
     params.set('tab', next);
     router.replace(`/settings?${params.toString()}`, { scroll: false });
   };
+
+  if (roleLoading) {
+    return (
+      <div className="flex items-center justify-center py-20">
+        <Loader2 className="size-6 animate-spin text-slate-400" />
+      </div>
+    );
+  }
+
+  // Staff get inbox/contacts/redeem only — no settings, no billing
+  // (M1-2). A platform admin with no business of their own (role is
+  // null, not 'staff') still gets the page, same as today.
+  if (role !== null && !canAccessSettings(role)) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+        <ShieldCheck className="size-8 text-slate-500" />
+        <p className="text-sm text-slate-400">
+          Settings are managed by the business owner. Contact your owner for changes.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -70,6 +101,13 @@ export default function SettingsPage() {
           >
             <Settings className="size-4" />
             WhatsApp Config
+          </TabsTrigger>
+          <TabsTrigger
+            value="connect-number"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <Plug className="size-4" />
+            Connect Number
           </TabsTrigger>
           <TabsTrigger
             value="templates"
@@ -100,11 +138,25 @@ export default function SettingsPage() {
             Opt-in QR
           </TabsTrigger>
           <TabsTrigger
+            value="offers"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <Gift className="size-4" />
+            Offers
+          </TabsTrigger>
+          <TabsTrigger
             value="appearance"
             className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
           >
             <Palette className="size-4" />
             Appearance
+          </TabsTrigger>
+          <TabsTrigger
+            value="team"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <Users className="size-4" />
+            Team
           </TabsTrigger>
         </TabsList>
 
@@ -116,6 +168,17 @@ export default function SettingsPage() {
 
         <TabsContent value="whatsapp">
           <WhatsAppConfig />
+        </TabsContent>
+
+        <TabsContent value="connect-number">
+          {businessId ? (
+            <ConnectNumberPanel businessId={businessId} />
+          ) : (
+            <p className="text-sm text-slate-400 py-8 text-center">
+              No business found for your account yet. Platform admins: open this
+              from Admin → Businesses → a business to manage its WhatsApp connection.
+            </p>
+          )}
         </TabsContent>
 
         <TabsContent value="templates">
@@ -134,8 +197,23 @@ export default function SettingsPage() {
           <QrOptInPanel />
         </TabsContent>
 
+        <TabsContent value="offers">
+          {businessId ? (
+            <OffersPanel businessId={businessId} />
+          ) : (
+            <p className="text-sm text-slate-400 py-8 text-center">
+              No business found for your account yet. Platform admins: open this
+              from Admin → Businesses → a business to manage its offers.
+            </p>
+          )}
+        </TabsContent>
+
         <TabsContent value="appearance">
           <AppearancePanel />
+        </TabsContent>
+
+        <TabsContent value="team">
+          <TeamPanel />
         </TabsContent>
       </Tabs>
     </div>

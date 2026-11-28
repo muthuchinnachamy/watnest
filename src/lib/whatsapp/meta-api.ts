@@ -91,6 +91,96 @@ export async function verifyPhoneNumber(
   return response.json()
 }
 
+export interface PhoneNumberStatusArgs {
+  phoneNumberId: string
+  accessToken: string
+}
+
+export interface PhoneNumberStatus {
+  id: string
+  display_phone_number?: string
+  verified_name?: string
+  /** Display-name approval state, e.g. APPROVED/PENDING_REVIEW. */
+  name_status?: string
+  quality_rating?: string
+  /** Cloud API connection state, e.g. CONNECTED. */
+  status?: string
+  code_verification_status?: string
+  /** Messaging tier, e.g. TIER_1K. */
+  whatsapp_business_manager_messaging_limit?: string
+}
+
+/**
+ * Fetch the full connect/health field set for a phone number — used
+ * by the M1-4 "Connect number" flow's validation step and by the
+ * Settings page's periodic health refresh. verifyPhoneNumber above is
+ * the narrower, older field set still used by the legacy single-
+ * account Settings tab; this is the superset the multi-account
+ * Connect flow needs.
+ */
+export async function getPhoneNumberStatus(
+  args: PhoneNumberStatusArgs,
+): Promise<PhoneNumberStatus> {
+  const { phoneNumberId, accessToken } = args
+  const fields = [
+    'display_phone_number',
+    'verified_name',
+    'name_status',
+    'quality_rating',
+    'status',
+    'code_verification_status',
+    'whatsapp_business_manager_messaging_limit',
+  ].join(',')
+  const response = await fetch(`${META_API_BASE}/${phoneNumberId}?fields=${fields}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  return response.json()
+}
+
+export interface RegisterPhoneNumberArgs {
+  phoneNumberId: string
+  accessToken: string
+  pin: string
+}
+
+/** POST /{phone_number_id}/register — required once before a newly
+ *  shared number can send through the Cloud API. */
+export async function registerPhoneNumber(args: RegisterPhoneNumberArgs): Promise<void> {
+  const { phoneNumberId, accessToken, pin } = args
+  const response = await fetch(`${META_API_BASE}/${phoneNumberId}/register`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ messaging_product: 'whatsapp', pin }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+}
+
+export interface SubscribeAppArgs {
+  wabaId: string
+  accessToken: string
+}
+
+/** POST /{waba_id}/subscribed_apps — subscribes our app to this
+ *  WABA's webhooks (inbound messages/statuses). */
+export async function subscribeApp(args: SubscribeAppArgs): Promise<void> {
+  const { wabaId, accessToken } = args
+  const response = await fetch(`${META_API_BASE}/${wabaId}/subscribed_apps`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+}
+
 // ============================================================
 // Sending
 // ============================================================

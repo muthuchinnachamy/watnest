@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Plus, Trash2, Loader2, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
@@ -99,6 +99,7 @@ export function TemplateManager() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [creatingStandard, setCreatingStandard] = useState(false);
   const [form, setForm] = useState<TemplateFormData>(emptyForm);
 
   useEffect(() => {
@@ -227,6 +228,41 @@ export function TemplateManager() {
     }
   }
 
+  /**
+   * M1-4 item 2: creates the four standard templates (offer_image_v2,
+   * offer_image_ta_v2, new_arrivals_v2, site_visit_v2) on this
+   * business's WABA using the bundled sample image — same creation
+   * loop as `npx tsx scripts/create-templates.ts`. Run "Sync from
+   * Meta" afterwards to pull the new (PENDING) rows into this list.
+   */
+  async function handleCreateStandard() {
+    if (!user) return;
+    setCreatingStandard(true);
+    try {
+      const res = await fetch('/api/whatsapp/templates/create-standard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `Failed (HTTP ${res.status})`);
+      }
+      const created = (data.results ?? []).filter((r: { result: string }) => r.result.startsWith('created')).length;
+      const skipped = (data.results ?? []).filter((r: { result: string }) => r.result.startsWith('skipped')).length;
+      const failed = (data.results ?? []).filter((r: { result: string }) => r.result.startsWith('failed'));
+      toast.success(`Created ${created}, skipped ${skipped} standard template(s). Run "Sync from Meta" to see them here.`);
+      if (failed.length > 0) {
+        toast.error(`Failed: ${failed.map((f: { name: string }) => f.name).join(', ')}`);
+      }
+    } catch (err) {
+      console.error('Create standard templates error:', err);
+      toast.error(err instanceof Error ? err.message : 'Failed to create standard templates');
+    } finally {
+      setCreatingStandard(false);
+    }
+  }
+
   async function handleDelete(id: string) {
     try {
       const { error } = await supabase
@@ -263,6 +299,16 @@ export function TemplateManager() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={handleCreateStandard}
+            disabled={creatingStandard}
+            className="border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+            title="Create offer_image_v2, offer_image_ta_v2, new_arrivals_v2, site_visit_v2 on Meta"
+          >
+            <Sparkles className={`size-4 ${creatingStandard ? 'animate-pulse' : ''}`} />
+            {creatingStandard ? 'Creating…' : 'Create standard templates'}
+          </Button>
           <Button
             variant="outline"
             onClick={handleSyncFromMeta}
