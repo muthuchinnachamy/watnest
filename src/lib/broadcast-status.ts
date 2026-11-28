@@ -9,6 +9,7 @@
  */
 
 import type { BroadcastStatus, RecipientStatus } from "@/types";
+import { getErrorHint } from "@/lib/whatsapp/meta-error-hints";
 
 export interface StatusDisplay {
   label: string;
@@ -118,4 +119,23 @@ export function getRecipientStatus(status: string): StatusDisplay {
     recipientStatusConfig[status as RecipientStatus] ??
     recipientStatusConfig.pending
   );
+}
+
+/**
+ * Human-readable failure reason for a recipient/message row, combining
+ * both failure sources: the worker's synchronous send-time rejection
+ * (`error_message`, set by broadcasts/worker.ts) and the webhook's
+ * async 'failed' status callback (`error_title`/`error_detail`, set by
+ * the webhook's handleStatusUpdate — migration 025). `error_title`
+ * wins when both are present since it's Meta's own short label.
+ */
+export function getRecipientFailureReason(row: {
+  error_code?: string | null;
+  error_title?: string | null;
+  error_detail?: string | null;
+  error_message?: string | null;
+}): { reason: string; hint?: string } | null {
+  const reason = row.error_title || row.error_message || row.error_detail;
+  if (!reason) return null;
+  return { reason, hint: getErrorHint(row.error_code) };
 }

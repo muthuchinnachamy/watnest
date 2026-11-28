@@ -43,6 +43,7 @@ import { toast } from 'sonner';
 import {
   getBroadcastStatus,
   getRecipientStatus,
+  getRecipientFailureReason,
 } from '@/lib/broadcast-status';
 import { useBroadcastRealtime } from '@/hooks/use-broadcast-realtime';
 
@@ -287,7 +288,7 @@ export default function BroadcastDetailPage() {
       r.delivered_at ?? '',
       r.read_at ?? '',
       r.replied_at ?? '',
-      r.error_message ?? '',
+      getRecipientFailureReason(r)?.reason ?? '',
     ]);
     const csv = toCsv([header, ...rows]);
     const safeName = broadcast.name.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
@@ -629,6 +630,7 @@ export default function BroadcastDetailPage() {
               <TableBody>
                 {filteredRecipients.map((recipient) => {
                   const rStatus = getRecipientStatus(recipient.status);
+                  const failure = getRecipientFailureReason(recipient);
                   return (
                     <TableRow key={recipient.id} className="border-slate-800">
                       <TableCell className="font-medium text-white">
@@ -659,8 +661,17 @@ export default function BroadcastDetailPage() {
                           ? new Date(recipient.read_at).toLocaleString()
                           : '-'}
                       </TableCell>
-                      <TableCell className="max-w-xs truncate text-xs text-red-400">
-                        {recipient.error_message ?? '-'}
+                      <TableCell
+                        className="max-w-xs truncate text-xs text-red-400"
+                        title={
+                          failure
+                            ? failure.hint
+                              ? `${failure.reason} — ${failure.hint}`
+                              : failure.reason
+                            : undefined
+                        }
+                      >
+                        {failure?.reason ?? '-'}
                       </TableCell>
                     </TableRow>
                   );

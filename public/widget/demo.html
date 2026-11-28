@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chennai Premium Properties - Real Estate</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #1a1a1a; }
+
+    /* ── Hero ── */
+    .hero {
+      background: linear-gradient(135deg, #1e293b 0%, #334155 50%, #1e293b 100%);
+      color: #fff;
+      padding: 80px 24px;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 320"><path fill="%23ffffff10" d="M0,96L48,112C96,128,192,160,288,186.7C384,213,480,235,576,213.3C672,192,768,128,864,128C960,128,1056,192,1152,208C1248,224,1344,192,1392,176L1440,160L1440,320L0,320Z"/></svg>') no-repeat bottom;
+      background-size: cover;
+    }
+    .hero-content { position: relative; z-index: 1; max-width: 800px; margin: 0 auto; }
+    .hero h1 { font-size: 48px; font-weight: 700; margin-bottom: 16px; }
+    .hero h1 span { color: #f59e0b; }
+    .hero p { font-size: 20px; opacity: 0.9; margin-bottom: 32px; line-height: 1.6; }
+    .hero-stats { display: flex; justify-content: center; gap: 48px; margin-top: 40px; }
+    .hero-stat { text-align: center; }
+    .hero-stat .number { font-size: 36px; font-weight: 700; color: #f59e0b; }
+    .hero-stat .label { font-size: 14px; opacity: 0.8; margin-top: 4px; }
+
+    /* ── Nav ── */
+    nav {
+      background: #fff;
+      padding: 16px 24px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+    nav .logo { font-size: 22px; font-weight: 700; color: #1e293b; }
+    nav .logo span { color: #f59e0b; }
+    nav .nav-links { display: flex; gap: 24px; }
+    nav a { text-decoration: none; color: #475569; font-weight: 500; font-size: 15px; }
+    nav a:hover { color: #f59e0b; }
+    .cta-btn {
+      background: #f59e0b;
+      color: #fff;
+      padding: 10px 24px;
+      border-radius: 8px;
+      font-weight: 600;
+      text-decoration: none;
+      font-size: 15px;
+    }
+
+    /* ── Projects ── */
+    .section { padding: 64px 24px; max-width: 1200px; margin: 0 auto; }
+    .section h2 { font-size: 32px; font-weight: 700; text-align: center; margin-bottom: 12px; }
+    .section .subtitle { text-align: center; color: #64748b; font-size: 16px; margin-bottom: 40px; }
+
+    .projects-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 24px;
+    }
+    .project-card {
+      background: #fff;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.08);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .project-card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 8px 30px rgba(0,0,0,0.12);
+    }
+    .project-img {
+      height: 200px;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 48px;
+    }
+    .project-card:nth-child(2) .project-img { background: linear-gradient(135deg, #f093fb, #f5576c); }
+    .project-card:nth-child(3) .project-img { background: linear-gradient(135deg, #4facfe, #00f2fe); }
+    .project-body { padding: 20px; }
+    .project-body h3 { font-size: 20px; margin-bottom: 8px; }
+    .project-body .location { color: #64748b; font-size: 14px; margin-bottom: 12px; }
+    .project-body .price { font-size: 22px; font-weight: 700; color: #059669; }
+    .project-body .price span { font-size: 14px; font-weight: 400; color: #94a3b8; }
+    .project-tags { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+    .project-tag {
+      background: #f1f5f9;
+      color: #475569;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    /* ── Features ── */
+    .features { background: #f8fafc; }
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 24px;
+    }
+    .feature-card {
+      background: #fff;
+      padding: 28px;
+      border-radius: 12px;
+      text-align: center;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    .feature-icon { font-size: 40px; margin-bottom: 16px; }
+    .feature-card h3 { font-size: 18px; margin-bottom: 8px; }
+    .feature-card p { color: #64748b; font-size: 14px; line-height: 1.6; }
+
+    /* ── Testimonials ── */
+    .testimonials-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 24px;
+    }
+    .testimonial {
+      background: #fff;
+      padding: 24px;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+      border-left: 4px solid #f59e0b;
+    }
+    .testimonial p { font-style: italic; color: #475569; line-height: 1.6; margin-bottom: 12px; }
+    .testimonial .author { font-weight: 600; color: #1e293b; }
+    .testimonial .role { font-size: 13px; color: #94a3b8; }
+
+    /* ── Footer ── */
+    footer {
+      background: #1e293b;
+      color: #94a3b8;
+      padding: 40px 24px;
+      text-align: center;
+      font-size: 14px;
+    }
+    footer a { color: #f59e0b; text-decoration: none; }
+
+    /* ── CTA Banner ── */
+    .cta-banner {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #fff;
+      padding: 48px 24px;
+      text-align: center;
+    }
+    .cta-banner h2 { font-size: 28px; margin-bottom: 12px; }
+    .cta-banner p { font-size: 16px; opacity: 0.9; margin-bottom: 24px; }
+    .cta-banner .btn {
+      display: inline-block;
+      background: #fff;
+      color: #d97706;
+      padding: 14px 32px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 16px;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Navigation -->
+  <nav>
+    <div class="logo">Chennai<span>Premium</span></div>
+    <div class="nav-links">
+      <a href="#projects">Projects</a>
+      <a href="#features">Amenities</a>
+      <a href="#testimonials">Reviews</a>
+      <a href="#" class="cta-btn">Book Site Visit</a>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <div class="hero">
+    <div class="hero-content">
+      <h1>Find Your <span>Dream Home</span> in Chennai</h1>
+      <p>Premium apartments, villas, and plots across OMR, ECR, Porur, and Tambaram. RERA registered projects with world-class amenities.</p>
+      <div class="hero-stats">
+        <div class="hero-stat">
+          <div class="number">500+</div>
+          <div class="label">Happy Families</div>
+        </div>
+        <div class="hero-stat">
+          <div class="number">12</div>
+          <div class="label">Projects</div>
+        </div>
+        <div class="hero-stat">
+          <div class="number">98%</div>
+          <div class="label">On-time Delivery</div>
+        </div>
+        <div class="hero-stat">
+          <div class="number">4.8★</div>
+          <div class="label">Google Rating</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Projects -->
+  <div class="section" id="projects">
+    <h2>Featured Projects</h2>
+    <p class="subtitle">Handpicked properties for every budget and lifestyle</p>
+    <div class="projects-grid">
+      <div class="project-card">
+        <div class="project-img">🏢</div>
+        <div class="project-body">
+          <h3>OMR Heights</h3>
+          <div class="location">📍 Sholinganallur, OMR</div>
+          <div class="price">₹85L - 1.2 Cr <span>onwards</span></div>
+          <div class="project-tags">
+            <span class="project-tag">2 & 3 BHK</span>
+            <span class="project-tag">Ready to Move</span>
+            <span class="project-tag">RERA Approved</span>
+          </div>
+        </div>
+      </div>
+      <div class="project-card">
+        <div class="project-img">🏡</div>
+        <div class="project-body">
+          <h3>ECR Breeze Villas</h3>
+          <div class="location">📍 Injambakkam, ECR</div>
+          <div class="price">₹1.6 Cr - 2.5 Cr <span>onwards</span></div>
+          <div class="project-tags">
+            <span class="project-tag">3 & 4 BHK Villa</span>
+            <span class="project-tag">Sea Facing</span>
+            <span class="project-tag">Gated Community</span>
+          </div>
+        </div>
+      </div>
+      <div class="project-card">
+        <div class="project-img">🌳</div>
+        <div class="project-body">
+          <h3>Green Valley Plots</h3>
+          <div class="location">📍 Tambaram West</div>
+          <div class="price">₹28L - 45L <span>onwards</span></div>
+          <div class="project-tags">
+            <span class="project-tag">DTCP Approved</span>
+            <span class="project-tag">Clear Title</span>
+            <span class="project-tag">Immediate Registration</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Features -->
+  <div class="section features" id="features">
+    <h2>World-Class Amenities</h2>
+    <p class="subtitle">Everything you need for a premium lifestyle</p>
+    <div class="features-grid">
+      <div class="feature-card">
+        <div class="feature-icon">🏊</div>
+        <h3>Swimming Pool</h3>
+        <p>Temperature-controlled pool with separate kids section</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🏋️</div>
+        <h3>Modern Gym</h3>
+        <p>State-of-the-art fitness center with personal trainers</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🌿</div>
+        <h3>Landscaped Gardens</h3>
+        <p>Beautiful green spaces with jogging tracks and yoga deck</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-icon">🔒</div>
+        <h3>24/7 Security</h3>
+        <p>CCTV surveillance and trained security personnel</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Testimonials -->
+  <div class="section" id="testimonials">
+    <h2>What Our Customers Say</h2>
+    <p class="subtitle">Real stories from happy homeowners</p>
+    <div class="testimonials-grid">
+      <div class="testimonial">
+        <p>"Bought a 3BHK at OMR Heights. The process was smooth, delivery was on time, and the quality is excellent. Best investment decision!"</p>
+        <div class="author">Karthik S.</div>
+        <div class="role">IT Professional, Wipro</div>
+      </div>
+      <div class="testimonial">
+        <p>"We got our dream villa on ECR. The sea view is breathtaking. The team was very helpful throughout the process."</p>
+        <div class="author">Priya & Ravi</div>
+        <div class="role">NRI Family, Singapore</div>
+      </div>
+      <div class="testimonial">
+        <p>"Invested in a plot at Tambaram. DTCP approved with clear title. Registration done in 2 weeks. Very professional team."</p>
+        <div class="author">Mohammed F.</div>
+        <div class="role">Business Owner</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CTA Banner -->
+  <div class="cta-banner">
+    <h2>Ready to Find Your Dream Home?</h2>
+    <p>Schedule a free site visit today. Our experts will guide you through the best options for your budget.</p>
+    <a href="#" class="btn">📞 Book Free Site Visit</a>
+  </div>
+
+  <!-- Footer -->
+  <footer>
+    <p>© 2026 Chennai Premium Properties. All rights reserved.</p>
+    <p style="margin-top: 8px;">RERA No: TN/29/Building/2024/123 | <a href="#">Privacy Policy</a> | <a href="#">Terms</a></p>
+  </footer>
+
+  <!-- ✅ WACRM WhatsApp Widget — Just this one line! -->
+  <script src="wacrm-widget.js"
+    data-phone="919876543210"
+    data-message="Hi, I'm interested in your properties!"
+    data-brand="Chennai Premium Properties"
+    data-welcome="Hello! 👋 Welcome to Chennai Premium Properties. How can I help you today?"
+    data-position="right"
+    data-color="#25D366"
+    data-quick-replies="Property Details|Schedule Site Visit|Price List|EMI Calculator"
+    data-delay="2000">
+  </script>
+
+</body>
+</html>

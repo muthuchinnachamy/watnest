@@ -45,3 +45,25 @@ export function verifyMetaWebhookSignature(
   if (a.length !== b.length) return false
   return crypto.timingSafeEqual(a, b)
 }
+
+/**
+ * Verify the `hub.verify_token` Meta sends on the GET subscribe
+ * handshake (webhook/route.ts's GET handler) against a single
+ * production-wide `WHATSAPP_WEBHOOK_VERIFY_TOKEN` env var, instead of
+ * looking it up per-row in the legacy `whatsapp_config` table.
+ *
+ * Returns `null` (not `false`) when the env var is unset, so the
+ * caller can tell "checked, didn't match" apart from "nothing to
+ * check against" and fall back to the old `whatsapp_config`-row
+ * lookup — that fallback stays dev-only in practice since a real
+ * production deploy always sets this env var (see check-env.ts).
+ */
+export function verifyWebhookVerifyToken(suppliedToken: string): boolean | null {
+  const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+  if (!expected) return null
+
+  const a = Buffer.from(suppliedToken)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length) return false
+  return crypto.timingSafeEqual(a, b)
+}

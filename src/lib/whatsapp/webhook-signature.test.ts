@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { verifyMetaWebhookSignature } from "./webhook-signature";
+import { verifyMetaWebhookSignature, verifyWebhookVerifyToken } from "./webhook-signature";
 
 const SECRET = process.env.META_APP_SECRET!;
 
@@ -65,5 +65,33 @@ describe("verifyMetaWebhookSignature", () => {
       const header = signedHeader(body, originalSecret!);
       expect(verifyMetaWebhookSignature(body, header)).toBe(false);
     });
+  });
+});
+
+describe("verifyWebhookVerifyToken", () => {
+  const ORIGINAL = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+  afterEach(() => {
+    if (ORIGINAL === undefined) delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+    else process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = ORIGINAL;
+  });
+
+  it("returns null (not false) when the env var is unset — caller should fall back", () => {
+    delete process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
+    expect(verifyWebhookVerifyToken("anything")).toBeNull();
+  });
+
+  it("returns true for a matching token", () => {
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = "prod-token";
+    expect(verifyWebhookVerifyToken("prod-token")).toBe(true);
+  });
+
+  it("returns false for a mismatched token, without throwing", () => {
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = "prod-token";
+    expect(verifyWebhookVerifyToken("wrong-token")).toBe(false);
+  });
+
+  it("returns false (not a throw) for a token of a different length", () => {
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN = "prod-token";
+    expect(verifyWebhookVerifyToken("short")).toBe(false);
   });
 });

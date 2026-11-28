@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { matchQrOptIn, slugifySource } from "./qr-optin";
+import { matchQrOptIn, slugifySource, isBareOffersKeyword } from "./qr-optin";
 
 describe("matchQrOptIn", () => {
   const positiveCases: Array<[string, string]> = [
@@ -67,4 +67,18 @@ describe("slugifySource", () => {
     const message = `OFFERS #${slug}`;
     expect(matchQrOptIn(message)).toEqual({ source: slug });
   });
+});
+
+describe("isBareOffersKeyword", () => {
+  for (const text of ["OFFERS", "offers", "Offer", "  OFFERS  ", "offer"]) {
+    it(`matches ${JSON.stringify(text)}`, () => {
+      expect(isBareOffersKeyword(text)).toBe(true);
+    });
+  }
+
+  for (const text of ["OFFERS #counter", "OFFERS please", "please OFFERS", "STOP", "", "offerss"]) {
+    it(`does not match ${JSON.stringify(text)}`, () => {
+      expect(isBareOffersKeyword(text)).toBe(false);
+    });
+  }
 });

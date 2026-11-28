@@ -45,6 +45,23 @@ export function matchQrOptIn(text: string): QrOptInMatch | null {
 }
 
 /**
+ * Matches bare "OFFERS"/"OFFER" (no '#tag' suffix) — the "no tag"
+ * case in the qr_tag routing rules (M1-4 gap-close): this and an
+ * unrecognized "OFFERS #<tag>" are both meant to opt the contact in to
+ * the receiving business with channel='keyword' and the welcome
+ * offer, same as a genuine registered tag would, just without a
+ * per-standee channel label. Deliberately a fixed, non-configurable
+ * match (unlike classifyConsentKeyword's account-customizable opt-in
+ * list) — this is specifically the "OFFERS" keyword, not whichever
+ * words an account has configured for generic opt-in.
+ */
+const BARE_OFFERS_RE = /^offers?$/i
+
+export function isBareOffersKeyword(text: string): boolean {
+  return BARE_OFFERS_RE.test(text.trim())
+}
+
+/**
  * Turns a free-typed custom source label into the same clean,
  * single-token shape the regex above expects — used when generating
  * the wa.me link text (src/components/settings/qr-optin-panel.tsx) so

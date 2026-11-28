@@ -34,7 +34,10 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
           .order('created_at', { ascending: false });
 
         if (fetchError) throw fetchError;
-        setTemplates(data ?? []);
+        // Only APPROVED templates are sendable — Meta rejects a send
+        // against a Pending/Rejected/Draft one, so showing those here
+        // would just set the user up for a failed broadcast.
+        setTemplates((data ?? []).filter((t) => t.status === 'Approved'));
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load templates');
       } finally {
@@ -109,14 +112,14 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
                       <span>{template.status}</span>
                     </>
                   )}
-                  {template.header_type === 'image' && (
-                    <>
-                      <span>-</span>
-                      <span className="inline-flex items-center gap-0.5 text-primary">
-                        <ImageIcon className="h-2.5 w-2.5" />
-                        Image header
-                      </span>
-                    </>
+                  <span>-</span>
+                  {template.header_type === 'image' ? (
+                    <span className="inline-flex items-center gap-0.5 text-primary">
+                      <ImageIcon className="h-2.5 w-2.5" />
+                      Image header
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">Text only</span>
                   )}
                 </div>
               </button>

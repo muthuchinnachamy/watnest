@@ -5,10 +5,18 @@ import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { findButtonResponsesByCodeOrPhone, markRedeemed, BUTTON_ACTION_LABELS } from '@/lib/broadcasts/button-actions';
+import {
+  findContactCouponsByCodeOrPhone,
+  markCouponRedeemed,
+  isCouponExpired,
+  formatValidTill,
+  type ContactCouponRecord,
+} from '@/lib/contacts/contact-coupons';
+import { formatOffer } from '@/lib/business/offers';
 import type { ButtonResponse } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Search, Loader2, CheckCircle2, Ticket } from 'lucide-react';
+import { Search, Loader2, CheckCircle2, Ticket, Gift } from 'lucide-react';
 
 /**
  * Mobile-first — meant to be opened on a shop assistant's phone at
@@ -23,6 +31,7 @@ export default function RedeemPage() {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<ButtonResponse[] | null>(null);
+  const [couponResults, setCouponResults] = useState<ContactCouponRecord[] | null>(null);
   const [billInputs, setBillInputs] = useState<Record<string, string>>({});
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
 
@@ -40,9 +49,18 @@ export default function RedeemPage() {
         toast.error('Not signed in.');
         return;
       }
-      const found = await findButtonResponsesByCodeOrPhone(supabase, userId, query);
+      const [found, foundCoupons] = await Promise.all([
+        findButtonResponsesByCodeOrPhone(supabase, userId, query),
+        findContactCouponsByCodeOrPhone(supabase, userId, query),
+      ]);
       setResults(found);
-      if (found.length === 0) toast.error('No matching code or contact found.');
+      setCouponResults(foundCoupons);
+      if (found.length === 0 && foundCoupons.length === 0) {
+        toast.error('No matching code or contact found.');
+      } else {
+        const expired = foundCoupons.find((c) => !c.redeemed_at && isCouponExpired(c.expires_at));
+        if (expired) toast.error(`Expired on ${formatValidTill(expired.expires_at as string)}`);
+      }
     } finally {
       setSearching(false);
     }
@@ -70,6 +88,26 @@ export default function RedeemPage() {
         return;
       }
       setResults((prev) => prev?.map((r) => (r.id === response.id ? (result.response ?? r) : r)) ?? prev);
+      toast.success('Marked redeemed');
+    } finally {
+      setRedeemingId(null);
+    }
+  }
+
+  async function handleRedeemCoupon(coupon: ContactCouponRecord) {
+    setRedeemingId(coupon.id);
+    try {
+      const supabase = createClient();
+      const result = await markCouponRedeemed(supabase, {
+        id: coupon.id,
+        redeemedBy: profile?.id ?? null,
+      });
+
+      if (!result.updated) {
+        toast.error('Already redeemed — cannot redeem twice.');
+        return;
+      }
+      setCouponResults((prev) => prev?.map((c) => (c.id === coupon.id ? (result.coupon ?? c) : c)) ?? prev);
       toast.success('Marked redeemed');
     } finally {
       setRedeemingId(null);
@@ -104,7 +142,7 @@ export default function RedeemPage() {
 
       {results !== null && (
         <div className="space-y-3">
-          {results.length === 0 ? (
+          {results.length === 0 && (couponResults?.length ?? 0) === 0 ? (
             <p className="text-center text-sm text-slate-500">No results.</p>
           ) : (
             results.map((r) => {
@@ -176,6 +214,67 @@ export default function RedeemPage() {
               );
             })
           )}
+
+          {couponResults?.map((c) => {
+            const isRedeemed = !!c.redeemed_at;
+            const expired = !isRedeemed && isCouponExpired(c.expires_at);
+            const status = isRedeemed ? 'redeemed' : expired ? 'expired' : 'active';
+            return (
+              <div
+                key={c.id}
+                className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-base font-medium text-white">
+                      {c.contact?.name || c.contact?.phone || 'Unknown contact'}
+                    </p>
+                    <p className="text-xs text-slate-400">{c.contact?.phone}</p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${
+                      status === 'redeemed'
+                        ? 'border-primary/30 bg-primary/10 text-primary'
+                        : status === 'expired'
+                          ? 'border-red-500/30 bg-red-500/10 text-red-400'
+                          : 'border-amber-500/30 bg-amber-500/10 text-amber-400'
+                    }`}
+                  >
+                    {status === 'redeemed' ? 'Redeemed' : status === 'expired' ? 'Expired' : 'Active'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 text-sm text-slate-300">
+                  <Gift className="h-4 w-4 text-slate-500" />
+                  Welcome coupon · {formatOffer(c.type, c.amount)}
+                  <span className="font-mono font-semibold text-white">{c.code}</span>
+                </div>
+
+                {status === 'expired' && c.expires_at && (
+                  <p className="text-xs text-red-400">Expired on {formatValidTill(c.expires_at)}</p>
+                )}
+                {status === 'active' && c.expires_at && (
+                  <p className="text-xs text-slate-500">Valid till {formatValidTill(c.expires_at)}</p>
+                )}
+
+                {status === 'redeemed' ? (
+                  <div className="flex items-center gap-1.5 text-sm text-primary">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Already redeemed on {formatValidTill(c.redeemed_at as string)}
+                    {c.redeemer?.full_name ? ` by ${c.redeemer.full_name}` : ''}
+                  </div>
+                ) : status === 'active' ? (
+                  <Button
+                    onClick={() => handleRedeemCoupon(c)}
+                    disabled={redeemingId === c.id}
+                    className="h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {redeemingId === c.id ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Mark redeemed'}
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

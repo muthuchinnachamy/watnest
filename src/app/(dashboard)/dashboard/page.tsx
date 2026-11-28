@@ -34,6 +34,7 @@ import { PipelineDonut } from '@/components/dashboard/pipeline-donut'
 import { OptInBreakdownCard } from '@/components/dashboard/optin-breakdown-card'
 import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
+import { OnboardingChecklistCard } from '@/components/dashboard/onboarding-checklist-card'
 
 type RangeDays = 7 | 30 | 90
 
@@ -135,6 +136,8 @@ export default function DashboardPage() {
           Live analytics across conversations, contacts, deals, broadcasts, and automations.
         </p>
       </div>
+
+      <OnboardingChecklistCard />
 
       {/* Metric cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

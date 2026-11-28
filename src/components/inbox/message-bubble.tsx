@@ -27,8 +27,8 @@ interface MessageBubbleProps {
   onToggleReaction?: (emoji: string) => void;
 }
 
-function StatusIcon({ status }: { status: Message["status"] }) {
-  switch (status) {
+function StatusIcon({ message }: { message: Message }) {
+  switch (message.status) {
     case "sending":
       return <Clock className="h-3 w-3 text-slate-400" />;
     case "sent":
@@ -37,8 +37,14 @@ function StatusIcon({ status }: { status: Message["status"] }) {
       return <CheckCheck className="h-3 w-3 text-slate-400" />;
     case "read":
       return <CheckCheck className="h-3 w-3 text-blue-400" />;
-    case "failed":
-      return <XCircle className="h-3 w-3 text-red-400" />;
+    case "failed": {
+      const reason = message.error_title || message.error_detail;
+      return (
+        <span title={`Failed${reason ? `: ${reason}` : ""}`}>
+          <XCircle className="h-3 w-3 text-red-400" />
+        </span>
+      );
+    }
     default:
       return null;
   }
@@ -279,7 +285,7 @@ export function MessageBubble({
           )}
         >
           <span className="text-[10px] text-white/60">{time}</span>
-          {isAgent && <StatusIcon status={message.status} />}
+          {isAgent && <StatusIcon message={message} />}
         </div>
       </div>
       {reactions && reactions.length > 0 && onToggleReaction && (

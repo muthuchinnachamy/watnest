@@ -10,13 +10,22 @@ vi.mock('./consent', () => ({ recordOptIn: recordOptInMock }))
 const { handleQrOptInMessage } = await import('./qr-optin-webhook')
 const { DEFAULT_QR_REPLIES } = await import('./consent-settings')
 
-function makeFakeDb(opts: { existingCoupon?: { code: string; amount: number } | null; tagRow?: { id: string } | null } = {}) {
+function makeFakeDb(
+  opts: {
+    existingCoupon?: { code: string; amount: number; type?: string; expires_at?: string | null } | null
+    tagRow?: { id: string } | null
+  } = {},
+) {
   const calls: Record<string, unknown[]> = {}
   const record = (table: string, payload: unknown) => {
     calls[table] = calls[table] ?? []
     calls[table].push(payload)
   }
-  let couponRow = opts.existingCoupon ?? null
+  // History, not a single row — migration 030 dropped contact_coupons'
+  // UNIQUE(contact_id), so an expired rescan INSERTs a new row onto
+  // this array instead of overwriting opts.existingCoupon in place.
+  // "Latest" is always the last entry.
+  const couponRows: Record<string, unknown>[] = opts.existingCoupon ? [opts.existingCoupon] : []
 
   const from = (table: string) => {
     if (table === 'tags') {
@@ -48,15 +57,19 @@ function makeFakeDb(opts: { existingCoupon?: { code: string; amount: number } | 
       return {
         select: () => ({
           eq: () => ({
-            maybeSingle: async () => ({ data: couponRow, error: null }),
+            order: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({ data: couponRows[couponRows.length - 1] ?? null, error: null }),
+              }),
+            }),
           }),
         }),
         insert: (payload: unknown) => ({
           select: () => ({
             single: async () => {
               record('contact_coupons.insert', payload)
-              couponRow = { code: (payload as { code: string }).code, amount: (payload as { amount: number }).amount }
-              return { data: couponRow, error: null }
+              couponRows.push(payload as Record<string, unknown>)
+              return { data: payload, error: null }
             },
           }),
         }),
@@ -87,7 +100,15 @@ describe('handleQrOptInMessage — shop-tag coupon', () => {
 
     expect(recordOptInMock).toHaveBeenCalledWith(db, expect.objectContaining({ source: 'qr', channel: 'counter' }))
     expect(db.calls['contact_coupons.insert']).toEqual([
-      { user_id: 'user-1', contact_id: 'contact-1', source: 'counter', code: expect.any(String), amount: 75 },
+      {
+        user_id: 'user-1',
+        contact_id: 'contact-1',
+        source: 'counter',
+        code: expect.any(String),
+        amount: 75,
+        type: 'amount_off',
+        expires_at: null,
+      },
     ])
     expect(engineSendTextMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -134,5 +155,160 @@ describe('handleQrOptInMessage — shop-tag coupon', () => {
 
     expect(recordOptInMock).not.toHaveBeenCalled()
     expect(db.calls['contact_tags.upsert']).toBeUndefined()
+  })
+
+  it('M1-4: uses the business\'s configured coupon prefix instead of the hardcoded "WELCOME"', async () => {
+    const db = makeFakeDb()
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'pending',
+      ...baseArgs,
+      couponAmount: 100,
+      couponPrefix: 'TESTSHOP',
+    })
+
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringMatching(/₹100 off code: TESTSHOP-\d{4}/),
+      }),
+    )
+    expect(db.calls['contact_coupons.insert']).toEqual([
+      expect.objectContaining({ amount: 100 }),
+    ])
+  })
+
+  it('M1-4: welcomeOfferEnabled=false opts the contact in and tags them, but sends no coupon', async () => {
+    const db = makeFakeDb()
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'pending',
+      ...baseArgs,
+      welcomeOfferEnabled: false,
+    })
+
+    expect(recordOptInMock).toHaveBeenCalledWith(db, expect.objectContaining({ source: 'qr', channel: 'counter' }))
+    expect(db.calls['contact_coupons.insert']).toBeUndefined()
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1)
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).not.toMatch(/off code|WELCOME|\{amount\}|\{code\}/)
+    expect(text).toContain('Priya Dress Shop')
+  })
+
+  it('M1-4: welcomeOfferEnabled=false on a rescan still sends no coupon', async () => {
+    const db = makeFakeDb({ existingCoupon: { code: '7777', amount: 75 } })
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'yes',
+      ...baseArgs,
+      welcomeOfferEnabled: false,
+    })
+
+    expect(db.calls['contact_coupons.insert']).toBeUndefined()
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).not.toContain('7777')
+  })
+})
+
+describe('handleQrOptInMessage — gap-close: offer formatting, validity, consentSource', () => {
+  it('renders a percent_off welcome offer as "X% off", never "₹X off"', async () => {
+    const db = makeFakeDb()
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'pending',
+      ...baseArgs,
+      couponAmount: 20,
+      couponType: 'percent_off',
+    })
+
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).toMatch(/20% off code: WELCOME-\d{4}/)
+    expect(text).not.toContain('₹')
+  })
+
+  it('appends "Valid till <date>" when a validity period is configured', async () => {
+    const db = makeFakeDb()
+    const now = new Date('2026-01-01T00:00:00Z')
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'pending',
+      ...baseArgs,
+      couponValidityDays: 30,
+      now,
+    })
+
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).toMatch(/Valid till \d{1,2} \w{3}\./)
+    expect(db.calls['contact_coupons.insert']).toEqual([
+      expect.objectContaining({ expires_at: new Date('2026-01-31T00:00:00Z').toISOString() }),
+    ])
+  })
+
+  it('adds no "Valid till" suffix when couponValidityDays is null (no expiry)', async () => {
+    const db = makeFakeDb()
+
+    await handleQrOptInMessage({ db, currentOptInStatus: 'pending', ...baseArgs })
+
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).not.toContain('Valid till')
+  })
+
+  it('a rescan of an EXPIRED coupon INSERTs a new row with a new code, leaving the expired row untouched (history)', async () => {
+    const db = makeFakeDb({
+      existingCoupon: { code: '7777', amount: 75, type: 'amount_off', expires_at: '2020-01-01T00:00:00Z' },
+    })
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'yes',
+      ...baseArgs,
+      couponValidityDays: 30,
+      now: new Date('2026-01-01T00:00:00Z'),
+    })
+
+    expect(db.calls['contact_coupons.insert']).toHaveLength(1)
+    expect(db.calls['contact_coupons.insert']![0]).toEqual(
+      expect.objectContaining({ contact_id: 'contact-1', code: expect.any(String), amount: 75 }),
+    )
+    const newCode = (db.calls['contact_coupons.insert']![0] as { code: string }).code
+    expect(newCode).not.toBe('7777')
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).not.toContain('7777')
+    expect(text).toMatch(/WELCOME-\d{4}/)
+  })
+
+  it('a rescan of a still-active coupon (not expired) returns the same code — no insert', async () => {
+    const db = makeFakeDb({
+      existingCoupon: { code: '7777', amount: 75, type: 'amount_off', expires_at: '2030-01-01T00:00:00Z' },
+    })
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'yes',
+      ...baseArgs,
+      now: new Date('2026-01-01T00:00:00Z'),
+    })
+
+    expect(db.calls['contact_coupons.insert']).toBeUndefined()
+    const text = engineSendTextMock.mock.calls[0][0].text as string
+    expect(text).toContain('WELCOME-7777')
+  })
+
+  it('consentSource="keyword" (unowned/no tag) records a keyword opt-in, not a qr one', async () => {
+    const db = makeFakeDb()
+
+    await handleQrOptInMessage({
+      db,
+      currentOptInStatus: 'pending',
+      ...baseArgs,
+      source: 'keyword',
+      consentSource: 'keyword',
+    })
+
+    expect(recordOptInMock).toHaveBeenCalledWith(db, expect.objectContaining({ source: 'keyword', channel: 'keyword' }))
   })
 })

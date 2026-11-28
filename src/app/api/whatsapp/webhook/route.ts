@@ -4,19 +4,22 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
+import { parseMetaStatusError } from '@/lib/whatsapp/meta-error-hints'
 import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
 import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils'
-import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
+import { verifyMetaWebhookSignature, verifyWebhookVerifyToken } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { classifyConsentKeyword } from '@/lib/contacts/consent-keywords'
 import { resolveConsentSettings, resolveBusinessName } from '@/lib/contacts/consent-settings'
 import { handleConsentKeywordMessage } from '@/lib/contacts/consent-webhook'
-import { matchQrOptIn } from '@/lib/contacts/qr-optin'
+import { matchQrOptIn, isBareOffersKeyword } from '@/lib/contacts/qr-optin'
 import { handleQrOptInMessage } from '@/lib/contacts/qr-optin-webhook'
+import { findQrTagOwner, buildForeignTagReplyText } from '@/lib/contacts/qr-tag-routing'
 import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
 import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
 import { handleGreetingMessage, recordDemoProspect } from '@/lib/contacts/demo-greeting-webhook'
+import { engineSendText } from '@/lib/automations/meta-send'
 
 const DEMO_VIDEO_PATH = join(process.cwd(), 'public', 'demo', 'watnest-demo.mp4')
 const DEMO_VIDEO_STORAGE_PATH = 'demo/watnest-demo.mp4'
@@ -114,6 +117,9 @@ interface WhatsAppWebhookEntry {
         status: string
         timestamp: string
         recipient_id: string
+        /** Present when status='failed' — Meta's own error detail,
+         *  not just the bare status string. */
+        errors?: unknown[]
       }>
     }
     field: string
@@ -135,7 +141,23 @@ export async function GET(request: Request) {
       )
     }
 
-    // Fetch all whatsapp configs to check verify tokens
+    // Production path: a single env-configured token, checked with a
+    // constant-time compare — no DB round trip, works before any
+    // whatsapp_config/whatsapp_accounts row exists. The legacy
+    // per-row whatsapp_config lookup below only runs when
+    // WHATSAPP_WEBHOOK_VERIFY_TOKEN is unset (local/dev use).
+    const envResult = verifyWebhookVerifyToken(verifyToken)
+    if (envResult !== null) {
+      if (!envResult) {
+        return NextResponse.json({ error: 'Verification token mismatch' }, { status: 403 })
+      }
+      return new Response(challenge, {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      })
+    }
+
+    // Dev fallback — fetch all whatsapp configs to check verify tokens
     const { data: configs, error: configError } = await supabaseAdmin()
       .from('whatsapp_config')
       .select('id, verify_token')
@@ -406,12 +428,25 @@ async function handleStatusUpdate(status: {
   status: string
   timestamp: string
   recipient_id: string
+  errors?: unknown[]
 }) {
+  // Only present (and only meaningful) on a 'failed' status — Meta's
+  // own error detail, not just the bare status string.
+  const parsedError = status.status === 'failed' ? parseMetaStatusError(status.errors) : null
+  const errorFields = parsedError
+    ? {
+        error_code: parsedError.code,
+        error_title: parsedError.title,
+        error_detail: parsedError.detail,
+        error_raw: parsedError.raw,
+      }
+    : {}
+
   // 1) Mirror onto messages (legacy behavior) — Meta's status values
   //    already match the CHECK constraint on messages.status.
   const { error: msgErr } = await supabaseAdmin()
     .from('messages')
-    .update({ status: status.status })
+    .update({ status: status.status, ...errorFields })
     .eq('message_id', status.id)
 
   if (msgErr) {
@@ -440,7 +475,7 @@ async function handleStatusUpdate(status: {
   // `failed` only from pre-delivered states.
   if (!isValidStatusTransition(recipient.status, status.status)) return
 
-  const update: Record<string, unknown> = { status: status.status }
+  const update: Record<string, unknown> = { status: status.status, ...errorFields }
   if (status.status === 'sent' && !('sent_at' in update)) update.sent_at = tsIso
   if (status.status === 'delivered') update.delivered_at = tsIso
   if (status.status === 'read') update.read_at = tsIso
@@ -837,31 +872,59 @@ async function processMessage(
     }
 
     const qrMatch = matchQrOptIn(contentText)
-    // "OFFERS #demo" is this flow's dedicated QR source — route it to
-    // the greeting/demo-video sequence instead of the QR module's own
-    // welcome-code reply. Every other QR source (#counter, #bill,
-    // ...) keeps going through handleQrOptInMessage unchanged below.
-    if (qrMatch?.source === 'demo') {
-      // No coupon for this source — tag + consent record it as a
-      // keyword-sourced demo lead (distinct from a genuine QR
-      // shop-discount opt-in, which uses source='qr' below), then run
-      // the normal greeting/demo-video sequence.
-      await recordDemoProspect(supabaseAdmin(), userId, contactRecord.id, contentText, message.id)
-      const greetingResult = await handleGreetingMessage({
-        db: supabaseAdmin(),
-        userId,
-        phoneNumberId: config.phone_number_id,
-        contactId: contactRecord.id,
-        conversationId: conversation.id,
-        contact: contactRecord,
-        text: 'demo',
-        uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
-        publicLinkFallback: demoVideoPublicLink(),
-      })
-      if (greetingResult.handled) return
-    }
+    const bareOffers = !qrMatch && isBareOffersKeyword(contentText)
 
-    if (qrMatch) {
+    // qr_tag routing (M1-4 gap-close): "OFFERS #<tag>" no longer
+    // trusts whatever tag text the customer typed — it's checked
+    // against who, if anyone, has actually registered that tag
+    // (consent_settings.qr_tag, globally unique — migration 027).
+    //   - owned by THIS business -> normal opt-in + coupon below,
+    //     channel=the tag (source='qr').
+    //   - owned by a DIFFERENT business -> no opt-in, no coupon; just
+    //     point the customer at the right number.
+    //   - owned by nobody (unknown tag), or no tag at all (bare
+    //     "OFFERS") -> opt in to THIS business anyway, channel=
+    //     'keyword' (source='keyword'), same welcome offer.
+    if (qrMatch || bareOffers) {
+      const tag = qrMatch?.source ?? null
+      const tagOwner = tag ? await findQrTagOwner(supabaseAdmin(), tag) : null
+
+      if (tagOwner && tagOwner.userId !== userId) {
+        const text = buildForeignTagReplyText(tagOwner, tag as string)
+        await engineSendText({ userId, conversationId: conversation.id, contactId: contactRecord.id, text }).catch(
+          (err) => console.error('[qr-tag] foreign-tag reply failed:', err instanceof Error ? err.message : err),
+        )
+        return
+      }
+
+      const ownsTag = tag !== null && tagOwner?.userId === userId
+
+      // "OFFERS #demo" is this flow's dedicated QR source — route it
+      // to the greeting/demo-video sequence instead of the QR
+      // module's own welcome-code reply, but only when THIS business
+      // is the one that registered 'demo' as its own tag ("the demo
+      // business"). Any other business receiving "OFFERS #demo"
+      // falls through to the normal unknown/owned-tag handling below.
+      if (ownsTag && tag === 'demo') {
+        // No coupon for this source — tag + consent record it as a
+        // keyword-sourced demo lead (distinct from a genuine QR
+        // shop-discount opt-in, which uses source='qr' below), then run
+        // the normal greeting/demo-video sequence.
+        await recordDemoProspect(supabaseAdmin(), userId, contactRecord.id, contentText, message.id)
+        const greetingResult = await handleGreetingMessage({
+          db: supabaseAdmin(),
+          userId,
+          phoneNumberId: config.phone_number_id,
+          contactId: contactRecord.id,
+          conversationId: conversation.id,
+          contact: contactRecord,
+          text: 'demo',
+          uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
+          publicLinkFallback: demoVideoPublicLink(),
+        })
+        if (greetingResult.handled) return
+      }
+
       const businessName = await resolveBusinessName(supabaseAdmin(), config)
       await handleQrOptInMessage({
         db: supabaseAdmin(),
@@ -869,11 +932,16 @@ async function processMessage(
         contactId: contactRecord.id,
         conversationId: conversation.id,
         currentOptInStatus: contactRecord.opt_in_status,
-        source: qrMatch.source,
+        source: ownsTag ? (tag as string) : 'keyword',
+        consentSource: ownsTag ? 'qr' : 'keyword',
         messageText: contentText,
         businessName,
         qrReplies: consentSettings.qrReplies,
         couponAmount: consentSettings.couponAmount,
+        couponType: consentSettings.couponType,
+        couponValidityDays: consentSettings.couponValidityDays,
+        couponPrefix: consentSettings.couponPrefix,
+        welcomeOfferEnabled: consentSettings.welcomeOfferEnabled,
         rawMessageId: message.id,
       })
       return

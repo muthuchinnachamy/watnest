@@ -23,6 +23,12 @@ const state = vi.hoisted(() => ({
   // Tracks whether findOrCreateTag's insert path has run for this test
   // — the fake "tags" table below has no real rows, just this flag.
   tagCreated: false,
+  // Counts contact_coupons.insert() calls across however many
+  // processWebhook() calls a test makes — proves a Meta-redelivered
+  // "OFFERS" message (same wamid) never mints a second coupon, since
+  // the message_id dedupe guard (insert_inbound_message's ON CONFLICT)
+  // must short-circuit before getOrCreateCoupon is ever reached.
+  couponInsertCount: 0,
   // T8 — content_text of the contact's most recent customer-sent
   // message, read by the webhook's button-tap language detection.
   // Doubles as the `messages` table's canned `data` payload; the
@@ -36,9 +42,29 @@ const state = vi.hoisted(() => ({
     phoneNumberId: "pnid-2",
     businessId: "business-2",
     ownerUserId: "user-2",
+    name: "Second Shop",
+    displayPhone: "919999999999",
   },
   contactInserts: [] as Record<string, unknown>[],
   webhookEventsUpserts: [] as Record<string, unknown>[],
+  messageUpdates: [] as Record<string, unknown>[],
+  broadcastRecipientUpdates: [] as Record<string, unknown>[],
+  // Seeds the broadcast_recipients .maybeSingle() lookup inside
+  // handleStatusUpdate — null means "not part of a broadcast" (the
+  // default for every test that doesn't care about this path).
+  broadcastRecipientMatch: null as { id: string; status: string } | null,
+  // qr_tag routing (M1-4 gap-close) — maps a registered tag to the
+  // user_id of its consent_settings row, used by the fake
+  // "consent_settings" table below to answer findQrTagOwner's
+  // .eq('qr_tag', tag) lookup. 'counter'/'poster'/'demo' are owned by
+  // user-1 (business-1 is "the demo business" for test purposes);
+  // 'otherbiz' is owned by the second business.
+  qrTagOwners: {
+    counter: "user-1",
+    poster: "user-1",
+    demo: "user-1",
+    otherbiz: "user-2",
+  } as Record<string, string>,
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
@@ -159,54 +185,12 @@ vi.mock("@supabase/supabase-js", () => ({
           // resolveBusinessForPhoneNumber's business_id lookup and
           // account-resolver.ts's own phoneNumberId/token lookup.
           let filterPhoneNumberId: string | undefined;
-          const obj: Chainable = {
-            select: () => obj,
-            eq: (...args: unknown[]) => {
-              const [col, val] = args as [string, unknown];
-              if (col === "phone_number_id") filterPhoneNumberId = val as string;
-              return obj;
-            },
-            neq: () => obj,
-            in: () => obj,
-            order: () => obj,
-            limit: () => obj,
-            single: () => obj,
-            maybeSingle: () => obj,
-            update: () => obj,
-            insert: () => obj,
-            upsert: () => obj,
-            then: (resolve, reject) => {
-              let data: Record<string, unknown> | null;
-              if (filterPhoneNumberId === "unknown-pnid") {
-                data = null;
-              } else if (filterPhoneNumberId === state.secondBusiness.phoneNumberId) {
-                data = {
-                  business_id: state.secondBusiness.businessId,
-                  phone_number_id: state.secondBusiness.phoneNumberId,
-                  waba_id: "waba-2",
-                  token_source: "platform_system_user",
-                  access_token_encrypted: null,
-                };
-              } else {
-                data = {
-                  business_id: "business-1",
-                  phone_number_id: CONFIG_ROW.phone_number_id,
-                  waba_id: CONFIG_ROW.waba_id,
-                  token_source: "platform_system_user",
-                  access_token_encrypted: null,
-                };
-              }
-              return Promise.resolve({ data, error: null }).then(resolve, reject);
-            },
-          };
-          return obj;
-        }
-        case "business_users": {
           let filterBusinessId: string | undefined;
           const obj: Chainable = {
             select: () => obj,
             eq: (...args: unknown[]) => {
               const [col, val] = args as [string, unknown];
+              if (col === "phone_number_id") filterPhoneNumberId = val as string;
               if (col === "business_id") filterBusinessId = val as string;
               return obj;
             },
@@ -220,6 +204,71 @@ vi.mock("@supabase/supabase-js", () => ({
             insert: () => obj,
             upsert: () => obj,
             then: (resolve, reject) => {
+              let data: Record<string, unknown> | null;
+              if (filterPhoneNumberId !== undefined) {
+                // resolveBusinessForPhoneNumber / account-resolver.ts's
+                // own phoneNumberId/token lookup.
+                if (filterPhoneNumberId === "unknown-pnid") {
+                  data = null;
+                } else if (filterPhoneNumberId === state.secondBusiness.phoneNumberId) {
+                  data = {
+                    business_id: state.secondBusiness.businessId,
+                    phone_number_id: state.secondBusiness.phoneNumberId,
+                    waba_id: "waba-2",
+                    token_source: "platform_system_user",
+                    access_token_encrypted: null,
+                  };
+                } else {
+                  data = {
+                    business_id: "business-1",
+                    phone_number_id: CONFIG_ROW.phone_number_id,
+                    waba_id: CONFIG_ROW.waba_id,
+                    token_source: "platform_system_user",
+                    access_token_encrypted: null,
+                  };
+                }
+              } else {
+                // findQrTagOwner's business_id + is_default lookup —
+                // the default WhatsApp number for the tag's owning
+                // business, used to build the foreign-tag redirect link.
+                data =
+                  filterBusinessId === state.secondBusiness.businessId
+                    ? { display_phone: state.secondBusiness.displayPhone }
+                    : { display_phone: "919876543210" };
+              }
+              return Promise.resolve({ data, error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
+        case "business_users": {
+          let filterBusinessId: string | undefined;
+          let filterUserId: string | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: (...args: unknown[]) => {
+              const [col, val] = args as [string, unknown];
+              if (col === "business_id") filterBusinessId = val as string;
+              if (col === "user_id") filterUserId = val as string;
+              return obj;
+            },
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              if (filterUserId !== undefined) {
+                // Reverse direction — findQrTagOwner's
+                // resolveBusinessIdForOwner(userId) -> business_id.
+                const businessId =
+                  filterUserId === state.secondBusiness.ownerUserId ? state.secondBusiness.businessId : "business-1";
+                return Promise.resolve({ data: { business_id: businessId }, error: null }).then(resolve, reject);
+              }
               const userId =
                 filterBusinessId === state.secondBusiness.businessId
                   ? state.secondBusiness.ownerUserId
@@ -229,8 +278,31 @@ vi.mock("@supabase/supabase-js", () => ({
           };
           return obj;
         }
-        case "businesses":
-          return chainable({ data: { name: "Test Shop" }, error: null });
+        case "businesses": {
+          let filterId: string | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: (...args: unknown[]) => {
+              const [col, val] = args as [string, unknown];
+              if (col === "id") filterId = val as string;
+              return obj;
+            },
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              const name = filterId === state.secondBusiness.businessId ? state.secondBusiness.name : "Test Shop";
+              return Promise.resolve({ data: { name }, error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
         case "contacts": {
           // Filter-aware: a lookup for the second business's owner
           // (user-2) finds nothing (forcing the insert path, same as
@@ -281,19 +353,40 @@ vi.mock("@supabase/supabase-js", () => ({
         }
         case "conversations":
           return chainable({ data: CONVERSATION_ROW, error: null });
-        case "messages":
-          // Two different shapes read off this one canned object: the
+        case "messages": {
+          // Two different shapes read off the same canned object: the
           // prior-inbound-count check reads `.count`; the T8 button-tap
           // language-detection lookup reads `.data` (as a single row,
           // since that call chains .maybeSingle()). Both coexist here
           // since each call site only destructures the field it wants.
-          return chainable({
-            count: 0,
-            data: state.lastCustomerMessageText
-              ? { content_text: state.lastCustomerMessageText }
-              : null,
-            error: null,
-          });
+          // `.update()` is also captured (handleStatusUpdate's message
+          // status/error-field mirror) without disturbing that shape.
+          const obj: Chainable = {
+            select: () => obj,
+            eq: () => obj,
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: (payload: unknown) => {
+              state.messageUpdates.push(payload as Record<string, unknown>);
+              return obj;
+            },
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) =>
+              Promise.resolve({
+                count: 0,
+                data: state.lastCustomerMessageText
+                  ? { content_text: state.lastCustomerMessageText }
+                  : null,
+                error: null,
+              }).then(resolve, reject),
+          };
+          return obj;
+        }
         case "webhook_events": {
           const obj: Chainable = {
             select: () => obj,
@@ -314,12 +407,86 @@ vi.mock("@supabase/supabase-js", () => ({
           };
           return obj;
         }
-        case "broadcast_recipients":
-          return chainable({ data: [], error: null });
-        case "consent_settings":
-          // No row → resolveConsentSettings falls back to the
-          // platform defaults.
-          return chainable({ data: null, error: null });
+        case "broadcast_recipients": {
+          // Two distinct query shapes land here: flagBroadcastReplyIfAny's
+          // select+eq+eq+in+order+limit (awaited directly, expects an
+          // array) and handleStatusUpdate's select+eq+maybeSingle (expects
+          // a single row or null). Track whether .maybeSingle() or
+          // .update() was actually called so each resolves to the right
+          // shape instead of sharing one blind canned result.
+          let calledMaybeSingle = false;
+          let updatePayload: Record<string, unknown> | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: () => obj,
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => {
+              calledMaybeSingle = true;
+              return obj;
+            },
+            update: (payload: unknown) => {
+              updatePayload = payload as Record<string, unknown>;
+              return obj;
+            },
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              if (updatePayload) {
+                state.broadcastRecipientUpdates.push(updatePayload);
+                return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+              }
+              if (calledMaybeSingle) {
+                return Promise.resolve({
+                  data: state.broadcastRecipientMatch,
+                  error: null,
+                }).then(resolve, reject);
+              }
+              return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
+        case "consent_settings": {
+          // Two distinct query shapes land here: resolveConsentSettings's
+          // own .eq('user_id', ...) (no row → platform defaults, as
+          // before) and findQrTagOwner's .eq('qr_tag', ...) — answered
+          // from state.qrTagOwners so the qr_tag routing tests can
+          // simulate a tag actually being registered to a business.
+          let filterQrTag: string | undefined;
+          const obj: Chainable = {
+            select: () => obj,
+            eq: (...args: unknown[]) => {
+              const [col, val] = args as [string, unknown];
+              if (col === "qr_tag") filterQrTag = val as string;
+              return obj;
+            },
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => {
+              if (filterQrTag !== undefined) {
+                const ownerUserId = state.qrTagOwners[filterQrTag];
+                return Promise.resolve({
+                  data: ownerUserId ? { user_id: ownerUserId } : null,
+                  error: null,
+                }).then(resolve, reject);
+              }
+              // resolveConsentSettings's own row — no row → platform defaults.
+              return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+            },
+          };
+          return obj;
+        }
         case "profiles":
           // Only queried by resolveBusinessName when business_name is
           // unset on whatsapp_config (true for CONFIG_ROW below).
@@ -378,6 +545,7 @@ vi.mock("@supabase/supabase-js", () => ({
             update: () => couponObj,
             insert: () => {
               didInsert = true;
+              state.couponInsertCount++;
               return couponObj;
             },
             upsert: () => couponObj,
@@ -480,6 +648,41 @@ function makeWebhookPayloadForPhone(
                   timestamp: String(Math.floor(Date.now() / 1000)),
                   type: "text",
                   text: { body: text },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function makeStatusWebhookPayload(
+  status: string,
+  messageId: string,
+  errors?: unknown[],
+) {
+  return {
+    entry: [
+      {
+        id: "waba-1",
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: {
+                display_phone_number: "919876543210",
+                phone_number_id: "pnid-1",
+              },
+              statuses: [
+                {
+                  id: messageId,
+                  status,
+                  timestamp: String(Math.floor(Date.now() / 1000)),
+                  recipient_id: "919876543210",
+                  ...(errors ? { errors } : {}),
                 },
               ],
             },
@@ -686,6 +889,7 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     state.messageIdSeen.clear();
     state.insertCount = 0;
     state.tagCreated = false;
+    state.couponInsertCount = 0;
     state.contact.opt_in_status = "pending";
     state.contact.opt_in_source = null;
     state.contact.opt_in_channel = null;
@@ -725,19 +929,44 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     );
   });
 
-  it("OFFERS #counter uses the QR path (source=qr) while bare OFFERS uses the keyword path (source=keyword, no channel)", async () => {
+  it("OFFERS #counter (a tag this business owns) uses the QR path (source=qr, channel=counter)", async () => {
     await processWebhook(makeWebhookPayload("wamid.QR_VS_KEYWORD_1", "OFFERS #counter"));
     expect(state.contact.opt_in_source).toBe("qr");
     expect(state.contact.opt_in_channel).toBe("counter");
+  });
 
-    state.contact.opt_in_status = "pending";
-    state.contact.opt_in_source = null;
-    state.contact.opt_in_channel = null;
-
+  it("bare OFFERS (no tag) uses the keyword path (source=keyword, channel=keyword) and still sends the welcome offer", async () => {
     await processWebhook(makeWebhookPayload("wamid.QR_VS_KEYWORD_2", "OFFERS"));
     expect(state.contact.opt_in_status).toBe("yes");
     expect(state.contact.opt_in_source).toBe("keyword");
-    expect(state.contact.opt_in_channel).toBeNull();
+    expect(state.contact.opt_in_channel).toBe("keyword");
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("off code") }),
+    );
+  });
+
+  it("an unregistered tag (OFFERS #unknowntag) also falls back to the keyword path with the welcome offer", async () => {
+    await processWebhook(makeWebhookPayload("wamid.QR_UNKNOWN_1", "OFFERS #unknowntag"));
+    expect(state.contact.opt_in_status).toBe("yes");
+    expect(state.contact.opt_in_source).toBe("keyword");
+    expect(state.contact.opt_in_channel).toBe("keyword");
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringContaining("off code") }),
+    );
+  });
+
+  it("a tag owned by a DIFFERENT business does not opt the contact in and points them at the right number", async () => {
+    await processWebhook(makeWebhookPayload("wamid.QR_FOREIGN_1", "OFFERS #otherbiz"));
+
+    expect(state.contact.opt_in_status).toBe("pending");
+    expect(state.contact.opt_in_source).toBeNull();
+    expect(state.tagCreated).toBe(false);
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(engineSendTextMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: `This code is for ${state.secondBusiness.name}. Please message them here: https://wa.me/${state.secondBusiness.displayPhone}?text=OFFERS%20%23otherbiz`,
+      }),
+    );
   });
 
   it("OFFERS #demo tags demo_prospect with consent source=keyword, sends the greeting+demo sequence, and creates no coupon", async () => {
@@ -761,6 +990,17 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     expect(state.contact.opt_in_status).toBe("no");
     expect(state.contact.opt_in_channel).toBeNull();
     expect(state.tagCreated).toBe(false);
+  });
+
+  it("a Meta-redelivered OFFERS message (same wamid) issues exactly one coupon", async () => {
+    const payload = makeWebhookPayload("wamid.QR_REPLAY_1", "OFFERS #counter");
+
+    await processWebhook(payload);
+    await processWebhook(payload);
+
+    expect(state.insertCount).toBe(1);
+    expect(state.couponInsertCount).toBe(1);
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -794,5 +1034,75 @@ describe("processWebhook — Phase 1 multi-business routing (migration 023)", ()
       provider_event_id: "wamid.UNROUTED_1",
     });
     expect(state.webhookEventsUpserts[0].raw_payload).toBeTruthy();
+  });
+});
+
+describe("processWebhook — status updates: Meta error capture", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.messageUpdates = [];
+    state.broadcastRecipientUpdates = [];
+    state.broadcastRecipientMatch = null;
+  });
+
+  it("persists error_code/title/detail/raw on messages for a failed status with errors[]", async () => {
+    const errors = [
+      {
+        code: 131047,
+        title: "Re-engagement message",
+        message: "Message failed to send because more than 24 hours have passed.",
+        error_data: { details: "Message failed to send because more than 24 hours have passed." },
+      },
+    ];
+
+    await processWebhook(makeStatusWebhookPayload("failed", "wamid.FAILED_1", errors));
+
+    expect(state.messageUpdates).toHaveLength(1);
+    expect(state.messageUpdates[0]).toMatchObject({
+      status: "failed",
+      error_code: "131047",
+      error_title: "Re-engagement message",
+      error_detail: "Message failed to send because more than 24 hours have passed.",
+      error_raw: errors,
+    });
+  });
+
+  it("also mirrors the error fields onto the matching broadcast_recipients row", async () => {
+    state.broadcastRecipientMatch = { id: "recipient-1", status: "sent" };
+    const errors = [{ code: 131026, title: "Message Undeliverable", message: "The message could not be delivered." }];
+
+    await processWebhook(makeStatusWebhookPayload("failed", "wamid.FAILED_2", errors));
+
+    expect(state.broadcastRecipientUpdates).toHaveLength(1);
+    expect(state.broadcastRecipientUpdates[0]).toMatchObject({
+      status: "failed",
+      error_code: "131026",
+      error_title: "Message Undeliverable",
+      error_detail: "The message could not be delivered.",
+    });
+  });
+
+  it("does not touch error fields on a non-failed status", async () => {
+    await processWebhook(makeStatusWebhookPayload("delivered", "wamid.DELIVERED_1"));
+
+    expect(state.messageUpdates).toHaveLength(1);
+    expect(state.messageUpdates[0]).toEqual({ status: "delivered" });
+  });
+
+  it("leaves error fields unset on a failed status with no errors[] array", async () => {
+    await processWebhook(makeStatusWebhookPayload("failed", "wamid.FAILED_NOERR"));
+
+    expect(state.messageUpdates).toHaveLength(1);
+    expect(state.messageUpdates[0]).toEqual({ status: "failed" });
+  });
+
+  it("does not update broadcast_recipients when the status transition is invalid", async () => {
+    // already 'read' — a later 'failed' replay must be refused by
+    // isValidStatusTransition, so no update should be issued at all.
+    state.broadcastRecipientMatch = { id: "recipient-1", status: "read" };
+
+    await processWebhook(makeStatusWebhookPayload("failed", "wamid.FAILED_3", [{ code: 131056 }]));
+
+    expect(state.broadcastRecipientUpdates).toHaveLength(0);
   });
 });
