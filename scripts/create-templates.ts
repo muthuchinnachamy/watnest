@@ -31,7 +31,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadEnvLocal, mask } from './lib/meta-client';
 import {
   TEMPLATE_DEFS,
+  RESULTS_SUMMARY_TEMPLATE,
   createStandardTemplates,
+  createUtilityTemplate,
   type TemplateResultRow,
 } from '../src/lib/whatsapp/templates';
 
@@ -161,6 +163,12 @@ export async function main(): Promise<void> {
     }
   }
 
+  // results_summary_v1 (T9) has no image header, so it's created via
+  // a separate no-upload call rather than createStandardTemplates'
+  // shared-header-image loop — considered whenever --only is omitted
+  // or explicitly names it.
+  const wantsResultsSummary = !flags.only || flags.only.includes(RESULTS_SUMMARY_TEMPLATE.name);
+
   if (flags.dryRun) {
     const defs = flags.only ? TEMPLATE_DEFS.filter((d) => flags.only!.includes(d.name)) : TEMPLATE_DEFS;
     for (const def of defs) {
@@ -168,7 +176,14 @@ export async function main(): Promise<void> {
       console.log(JSON.stringify({ name: def.name, language: def.language, bodyExamples: def.bodyExamples }, null, 2));
       console.log('');
     }
-    printResults(defs.map((d) => ({ name: d.name, language: d.language, result: 'dry-run (not created)' })));
+    const dryResults = defs.map((d) => ({ name: d.name, language: d.language, result: 'dry-run (not created)' }));
+    if (wantsResultsSummary) {
+      console.log(`--- ${RESULTS_SUMMARY_TEMPLATE.name} [${RESULTS_SUMMARY_TEMPLATE.language}] (dry run — not sent) ---`);
+      console.log(JSON.stringify(RESULTS_SUMMARY_TEMPLATE, null, 2));
+      console.log('');
+      dryResults.push({ name: RESULTS_SUMMARY_TEMPLATE.name, language: RESULTS_SUMMARY_TEMPLATE.language, result: 'dry-run (not created)' });
+    }
+    printResults(dryResults);
     return;
   }
 
@@ -179,6 +194,10 @@ export async function main(): Promise<void> {
     imageBuffer: readFileSync(flags.imagePath),
     only: flags.only ?? undefined,
   });
+
+  if (wantsResultsSummary) {
+    results.push(await createUtilityTemplate({ wabaId, accessToken, def: RESULTS_SUMMARY_TEMPLATE }));
+  }
 
   printResults(results);
   process.exitCode = results.some((r) => r.result.startsWith('failed')) ? 1 : 0;

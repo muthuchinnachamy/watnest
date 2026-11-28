@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Loader2, ShieldAlert, RefreshCw } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart } from 'lucide-react';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
@@ -44,6 +46,7 @@ interface Detail {
     plan: string;
     status: string;
     trial_ends_at: string | null;
+    owner_phone: string | null;
     created_at: string;
   };
   members: Member[];
@@ -64,6 +67,9 @@ export default function AdminBusinessDetailPage() {
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [ownerPhoneInput, setOwnerPhoneInput] = useState('');
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [sendingSummary, setSendingSummary] = useState<'monthly' | 'weekly' | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,7 +85,9 @@ export default function AdminBusinessDetailPage() {
         setError(body.error ?? `Request failed: ${res.status}`);
         return;
       }
-      setData(await res.json());
+      const json = await res.json();
+      setData(json);
+      setOwnerPhoneInput(json.business.owner_phone ?? '');
     })();
     return () => {
       cancelled = true;
@@ -130,8 +138,50 @@ export default function AdminBusinessDetailPage() {
     }
   }
 
+  async function handleSaveOwnerPhone() {
+    setSavingPhone(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner_phone: ownerPhoneInput }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Save failed (HTTP ${res.status})`);
+      toast.success('Owner phone saved');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save owner phone');
+    } finally {
+      setSavingPhone(false);
+    }
+  }
+
+  /** T9 item 3's testing button — runs the exact cron codepath for the
+   *  previous month/week, so a second click on an already-sent period
+   *  reports "skipped (already_run)" rather than double-sending. */
+  async function handleSendSummary(periodType: 'monthly' | 'weekly') {
+    setSendingSummary(periodType);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}/send-report-summary`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ periodType }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Send failed (HTTP ${res.status})`);
+      const { status, reason } = body.outcome;
+      if (status === 'sent') toast.success(`Summary sent for ${body.period.label}`);
+      else toast.warning(`${status}${reason ? ` (${reason})` : ''} — ${body.period.label}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to send summary');
+    } finally {
+      setSendingSummary(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 className="text-2xl font-bold text-white">{business.name}</h1>
         <p className="mt-1 text-sm text-slate-400 capitalize">
@@ -139,6 +189,58 @@ export default function AdminBusinessDetailPage() {
           <span className="capitalize">{business.status}</span>
         </p>
       </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={`/reports?businessId=${business.id}`}>
+          <Button variant="outline" size="sm" className="border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800">
+            <FileBarChart className="size-3.5" />
+            View report
+          </Button>
+        </Link>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => handleSendSummary('monthly')}
+          disabled={sendingSummary !== null}
+          className="border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+          title="T9 testing: sends results_summary_v1 for last month"
+        >
+          <Send className={`size-3.5 ${sendingSummary === 'monthly' ? 'animate-pulse' : ''}`} />
+          Send monthly summary
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => handleSendSummary('weekly')}
+          disabled={sendingSummary !== null}
+          className="border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+          title="T9 testing: sends results_summary_v1 for last week"
+        >
+          <Send className={`size-3.5 ${sendingSummary === 'weekly' ? 'animate-pulse' : ''}`} />
+          Send weekly summary
+        </Button>
+      </div>
+      </div>
+
+      <Card className="border-slate-800 bg-slate-900">
+        <CardContent className="p-5">
+          <h3 className="text-sm font-semibold text-white">Owner WhatsApp number</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Where the monthly/weekly results_summary_v1 WhatsApp report is sent (T9). Not the shop&apos;s own number.
+          </p>
+          <div className="mt-3 flex max-w-sm items-center gap-2">
+            <Input
+              value={ownerPhoneInput}
+              onChange={(e) => setOwnerPhoneInput(e.target.value)}
+              placeholder="+919876543210"
+              className="border-slate-700 bg-slate-950 text-white"
+            />
+            <Button size="sm" onClick={handleSaveOwnerPhone} disabled={savingPhone}>
+              {savingPhone ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="border-slate-800 bg-slate-900">

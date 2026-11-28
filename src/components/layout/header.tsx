@@ -26,6 +26,7 @@ const pageTitles: Record<string, string> = {
   "/broadcasts": "Broadcasts",
   "/responses": "Responses",
   "/redeem": "Redeem",
+  "/reports": "Reports",
   "/automations": "Automations",
   "/settings": "Settings",
 };
@@ -55,7 +56,7 @@ export function Header({ onOpenSidebar }: HeaderProps) {
     "U";
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-950 px-4 lg:px-6">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-950 px-4 lg:px-6 print:hidden">
       <div className="flex min-w-0 items-center gap-2">
         {/* Hamburger — mobile only. 44×44 hit target per Apple HIG. */}
         <button

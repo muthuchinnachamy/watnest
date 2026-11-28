@@ -134,6 +134,112 @@ export function buildTemplatePayload(def: TemplateDef, headerHandle: string): Re
   }
 }
 
+/**
+ * T9's owner-notification template — UTILITY category (not subject to
+ * the marketing 24h-window/opt-in rules), no image header, no buttons,
+ * sent from Watnest's own number (src/lib/reports/reports-sender.ts)
+ * rather than through a shop's whatsapp_accounts row. Kept separate
+ * from TEMPLATE_DEFS/buildTemplatePayload because those hardcode a
+ * MARKETING category with an IMAGE header and a QUICK_REPLY button —
+ * reshaping them for one UTILITY, header-less template would risk the
+ * existing marketing templates more than it'd save.
+ */
+export interface UtilityTemplateDef {
+  name: string
+  language: string
+  body: string
+  /** One example value per {{n}} placeholder, in order. */
+  bodyExamples: string[]
+}
+
+/** Body variables, in order: owner name, business name, period label,
+ *  opt-ins, broadcasts, claims (coupons issued), redeemed, /reports link. */
+export const RESULTS_SUMMARY_TEMPLATE: UtilityTemplateDef = {
+  name: 'results_summary_v1',
+  language: 'en',
+  body:
+    'Hi {{1}}, here is the {{3}} results summary for {{2}}:\n' +
+    'New opt-ins: {{4}}\n' +
+    'Broadcasts sent: {{5}}\n' +
+    'Claims: {{6}}\n' +
+    'Redeemed: {{7}}\n' +
+    'Full report: {{8}}',
+  bodyExamples: ['Priya', 'Sri X Textiles', 'November 2026', '12', '3', '8', '5', 'https://app.watnest.com/reports'],
+}
+
+export function buildUtilityTemplatePayload(def: UtilityTemplateDef): Record<string, unknown> {
+  if (!isValidTemplateName(def.name)) {
+    throw new TemplateDefError(`Template name "${def.name}" must be lowercase letters, digits, and underscores only.`)
+  }
+  if (bodyStartsOrEndsWithVariable(def.body)) {
+    throw new TemplateDefError(`Template "${def.name}": body must not start or end with a variable.`)
+  }
+  const indices = extractBodyVariableIndices(def.body)
+  const expectedSequence = indices.map((_, i) => i + 1)
+  const isSequential = indices.every((v, i) => v === expectedSequence[i])
+  if (!isSequential) {
+    throw new TemplateDefError(
+      `Template "${def.name}": body variables must be sequential starting at {{1}} (got ${indices.join(',') || 'none'}).`,
+    )
+  }
+  if (indices.length !== def.bodyExamples.length) {
+    throw new TemplateDefError(
+      `Template "${def.name}": body has ${indices.length} variable(s) but ${def.bodyExamples.length} example(s) were given.`,
+    )
+  }
+  return {
+    name: def.name,
+    language: def.language,
+    category: 'UTILITY',
+    components: [{ type: 'BODY', text: def.body, example: { body_text: [def.bodyExamples] } }],
+  }
+}
+
+/**
+ * Creates (or skips, if it already exists) one UTILITY template —
+ * no header image upload needed, unlike createStandardTemplates.
+ * Used by scripts/create-templates.ts for results_summary_v1.
+ */
+export async function createUtilityTemplate(args: {
+  wabaId: string
+  accessToken: string
+  def: UtilityTemplateDef
+}): Promise<TemplateResultRow> {
+  const { wabaId, accessToken, def } = args
+
+  const existingRes = await fetch(
+    `${META_API_BASE}/${wabaId}/message_templates?fields=name,language,status&limit=200`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  )
+  const existingJson = await existingRes.json().catch(() => null)
+  if (!existingRes.ok) {
+    throw new Error(`Failed to list existing templates: ${existingRes.status} ${metaErrorMessage(existingJson)}`)
+  }
+  const existing = (existingJson?.data ?? []) as Array<{ name: string; language: string; status: string }>
+  const match = existing.find((t) => t.name === def.name && t.language === def.language)
+  if (match) {
+    return { name: def.name, language: def.language, result: `skipped (already exists, status=${match.status})` }
+  }
+
+  let payload: Record<string, unknown>
+  try {
+    payload = buildUtilityTemplatePayload(def)
+  } catch (e) {
+    return { name: def.name, language: def.language, result: `failed (invalid definition: ${(e as Error).message})` }
+  }
+
+  const res = await fetch(`${META_API_BASE}/${wabaId}/message_templates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  })
+  const json = await res.json().catch(() => null)
+  if (res.ok) {
+    return { name: def.name, language: def.language, result: `created (id=${json?.id ?? '?'}, status=${json?.status ?? 'PENDING'})` }
+  }
+  return { name: def.name, language: def.language, result: `failed: ${metaErrorMessage(json)}` }
+}
+
 function metaErrorMessage(json: unknown): string {
   const err = (json as { error?: { message?: string; code?: number; error_subcode?: number } } | null)?.error
   if (!err) return '(no error detail)'
