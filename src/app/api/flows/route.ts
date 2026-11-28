@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { getFlowTemplate } from '@/lib/flows/templates'
+import { getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
 
 /**
  * GET /api/flows — list the caller's flows.
@@ -71,6 +72,7 @@ export async function POST(request: Request) {
   }
 
   const admin = supabaseAdmin()
+  const businessId = await getBusinessIdForUser(admin, userId).catch(() => null)
 
   // -------- Template clone path --------
   if (body.template_slug) {
@@ -85,6 +87,7 @@ export async function POST(request: Request) {
       .from('flows')
       .insert({
         user_id: userId,
+        business_id: businessId,
         name: body.name?.trim() || template.name,
         description: template.description,
         status: 'draft',
@@ -133,6 +136,7 @@ export async function POST(request: Request) {
     .from('flows')
     .insert({
       user_id: userId,
+      business_id: businessId,
       name: body.name.trim(),
       description: body.description ?? null,
       status: 'draft',

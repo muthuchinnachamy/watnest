@@ -2,6 +2,7 @@
 
 import { useState, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { useBusinessRole } from '@/hooks/use-business-role';
 import { normalizeToE164IN } from '@/lib/whatsapp/phone-utils';
 import { toast } from 'sonner';
 import {
@@ -86,6 +87,7 @@ function parseCSV(text: string): ParsedRow[] {
 
 export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps) {
   const supabase = createClient();
+  const { businessId } = useBusinessRole();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -156,6 +158,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
       let invalid = 0;
       const toInsert: {
         user_id: string;
+        business_id: string | null;
         phone: string;
         name: string | null;
         email: string | null;
@@ -182,6 +185,7 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
         seenInFile.add(normalized);
         toInsert.push({
           user_id: user.id,
+          business_id: businessId,
           phone: normalized,
           name: row.name || null,
           email: row.email || null,

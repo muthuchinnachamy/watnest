@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Plus, X, Loader2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { useBusinessRole } from '@/hooks/use-business-role';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -33,6 +34,7 @@ const PRESET_COLORS = [
 export function TagManager() {
   const supabase = createClient();
   const { user, loading: authLoading } = useAuth();
+  const { businessId } = useBusinessRole();
 
   const [loading, setLoading] = useState(true);
   const [tags, setTags] = useState<Tag[]>([]);
@@ -91,6 +93,7 @@ export function TagManager() {
         .from('tags')
         .insert({
           user_id: user.id,
+          business_id: businessId,
           name: newTagName.trim(),
           color: selectedColor,
         });

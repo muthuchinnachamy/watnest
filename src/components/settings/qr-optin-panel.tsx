@@ -46,6 +46,7 @@ export function QrOptInPanel() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [businessName, setBusinessName] = useState('');
+  const [businessId, setBusinessId] = useState<string | null>(null);
   const [phoneDigits, setPhoneDigits] = useState('');
 
   const [sourceOption, setSourceOption] = useState('counter');
@@ -95,6 +96,7 @@ export function QrOptInPanel() {
         businessNameValue = biz?.name ?? '';
       }
       setBusinessName(businessNameValue);
+      setBusinessId(membershipRes.data?.business_id ?? null);
       setHeadlineEn(settingsRes.data?.standee_headline_en ?? '');
       setHeadlineTa(settingsRes.data?.standee_headline_ta ?? '');
 
@@ -148,6 +150,7 @@ export function QrOptInPanel() {
     const { error } = await supabase.from('consent_settings').upsert(
       {
         user_id: user.id,
+        business_id: businessId,
         standee_headline_en: headlineEn.trim() || null,
         standee_headline_ta: headlineTa.trim() || null,
       },

@@ -31,6 +31,7 @@
     "dev": "next dev",
     "worker:dev": "npx tsx scripts/broadcast-worker-dev.ts",
     "check:env": "npx tsx scripts/check-env.ts",
+    "check:business-id": "npx tsx scripts/check-business-id.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

@@ -13,10 +13,11 @@ through `src/lib/whatsapp/account-resolver.ts`'s `getWhatsAppClient` — never a
 `whatsapp_config`/`whatsapp_accounts` query, and never a single global config. The webhook routes
 inbound messages/statuses by `phone_number_id`; an unroutable one is parked in `webhook_events`
 (`status='unrouted'`, full payload in `raw_payload`), never dropped silently.
-`contacts`/`conversations`/`broadcasts`/`automations`/`flows` are still `user_id`-scoped — migrating
-those to `business_id` is separate, much larger future work (see `docs/wacrm-readiness-audit.md`'s
-Phase 1 sizing). The single-account Settings UI (`whatsapp-config.tsx`, `/api/whatsapp/config`)
-still reads/writes the legacy `whatsapp_config` table unchanged; it is not yet a multi-account manager.
+All tenant tables (migrations 033/034, M1-7) are now `business_id`-scoped with membership-based
+RLS via `business_users` (owner or staff, checked through `is_business_member()`) — `user_id` on
+these tables is `created_by` only, not a scope boundary. The single-account Settings UI
+(`whatsapp-config.tsx`, `/api/whatsapp/config`) still reads/writes the legacy `whatsapp_config`
+table unchanged; it is not yet a multi-account manager.
 
 ## Stack
 Next.js 16 App Router, React 19, TypeScript (strict), Tailwind v4, shadcn/ui, Supabase (Postgres + Auth + Storage + Realtime + RLS), Vitest.
@@ -24,7 +25,7 @@ Meta Graph API is called only through src/lib/whatsapp/meta-api.ts.
 
 ## Rules
 - Official WhatsApp Cloud API only. Never add unofficial libraries (whatsapp-web.js, Baileys, etc.).
-- Every new table: RLS enabled, scoped the same way as existing tables (user_id = auth.uid()). Also add a nullable `tenant_id UUID` column for the future multi-tenant migration (not enforced yet).
+- Every new tenant table: RLS enabled, `business_id UUID NOT NULL REFERENCES businesses(id)`, policy via `is_business_member(business_id)` — never `user_id = auth.uid()` as the scope boundary. `user_id` (if present) means created_by only.
 - Migrations: new sequential file in supabase/migrations/, idempotent (IF NOT EXISTS), never edit old migrations.
 - Server-side code that uses the service role must check ownership explicitly.
 - Validate all new API inputs with zod. Return typed errors.

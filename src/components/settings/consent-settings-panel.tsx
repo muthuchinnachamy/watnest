@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { useBusinessRole } from '@/hooks/use-business-role';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -33,6 +34,7 @@ function fromLines(text: string): string[] {
 export function ConsentSettingsPanel() {
   const supabase = createClient();
   const { user, loading: authLoading } = useAuth();
+  const { businessId } = useBusinessRole();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -115,6 +117,7 @@ export function ConsentSettingsPanel() {
     const { error } = await supabase.from('consent_settings').upsert(
       {
         user_id: user.id,
+        business_id: businessId,
         opt_out_keywords: fromLines(optOutKeywords),
         opt_in_keywords: fromLines(optInKeywords),
         opt_out_reply_en: optOutReplyEn.trim() || null,

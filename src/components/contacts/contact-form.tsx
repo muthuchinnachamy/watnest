@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { useBusinessRole } from '@/hooks/use-business-role';
 import { toast } from 'sonner';
 import type { Contact, Tag, ContactTag } from '@/types';
 import {
@@ -34,6 +35,7 @@ export function ContactForm({
   onSaved,
 }: ContactFormProps) {
   const supabase = createClient();
+  const { businessId } = useBusinessRole();
   const isEdit = !!contact;
 
   const [name, setName] = useState('');
@@ -111,6 +113,7 @@ export function ContactForm({
           .from('contacts')
           .insert({
             user_id: user.id,
+            business_id: businessId,
             name: name.trim() || null,
             phone: phone.trim(),
             email: email.trim() || null,

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { useBusinessRole } from '@/hooks/use-business-role';
 import { toast } from 'sonner';
 import { MessageTemplate } from '@/types';
 import { Step1ChooseTemplate } from '@/components/broadcasts/step1-choose-template';
@@ -25,6 +26,7 @@ interface StepDef {
 export default function NewBroadcastPage() {
   const router = useRouter();
   const { createAndSendBroadcast, isProcessing } = useBroadcastSending();
+  const { businessId } = useBusinessRole();
 
   const [currentStep, setCurrentStep] = useState(0);
   const [template, setTemplate] = useState<MessageTemplate | null>(null);
@@ -106,6 +108,7 @@ export default function NewBroadcastPage() {
 
     const { error } = await supabase.from('broadcasts').insert({
       user_id: user.id,
+      business_id: businessId,
       name: name.trim(),
       template_name: template.name,
       template_language: template.language ?? 'en_US',

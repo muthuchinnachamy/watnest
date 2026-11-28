@@ -120,8 +120,9 @@ export async function POST(request: Request) {
     const admin = supabaseAdmin()
     let accessToken: string
     let phoneNumberId: string
+    let businessId: string
     try {
-      const businessId = await getBusinessIdForUser(admin, user.id)
+      businessId = await getBusinessIdForUser(admin, user.id)
       const client = await getWhatsAppClient(admin, { businessId })
       accessToken = client.token
       phoneNumberId = client.phoneNumberId
@@ -228,6 +229,7 @@ export async function POST(request: Request) {
       .from('broadcasts')
       .insert({
         user_id: user.id,
+        business_id: businessId,
         name: name.trim(),
         template_name,
         template_language: typeof template_language === 'string' ? template_language : 'en_US',

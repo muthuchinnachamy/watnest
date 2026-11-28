@@ -664,6 +664,7 @@ async function processMessage(
   // Find or create contact
   const contactOutcome = await findOrCreateContact(
     userId,
+    config.business_id,
     senderPhone,
     contactName
   )
@@ -673,6 +674,7 @@ async function processMessage(
   // Find or create conversation
   const conversation = await findOrCreateConversation(
     userId,
+    config.business_id,
     contactRecord.id
   )
   if (!conversation) return
@@ -1302,6 +1304,7 @@ interface ContactOutcome {
 
 async function findOrCreateContact(
   userId: string,
+  businessId: string,
   phone: string,
   name: string
 ): Promise<ContactOutcome | null> {
@@ -1335,6 +1338,7 @@ async function findOrCreateContact(
     .from('contacts')
     .insert({
       user_id: userId,
+      business_id: businessId,
       phone,
       name: name || phone,
     })
@@ -1349,7 +1353,7 @@ async function findOrCreateContact(
   return { contact: newContact, wasCreated: true }
 }
 
-async function findOrCreateConversation(userId: string, contactId: string) {
+async function findOrCreateConversation(userId: string, businessId: string, contactId: string) {
   // Look for existing conversation
   const { data: existing, error: findError } = await supabaseAdmin()
     .from('conversations')
@@ -1367,6 +1371,7 @@ async function findOrCreateConversation(userId: string, contactId: string) {
     .from('conversations')
     .insert({
       user_id: userId,
+      business_id: businessId,
       contact_id: contactId,
     })
     .select()

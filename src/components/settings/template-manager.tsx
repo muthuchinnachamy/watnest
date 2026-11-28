@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Plus, Trash2, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { useBusinessRole } from '@/hooks/use-business-role';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -93,6 +94,7 @@ const COMMON_LANGUAGE_CODES = [
 export function TemplateManager() {
   const supabase = createClient();
   const { user, loading: authLoading } = useAuth();
+  const { businessId } = useBusinessRole();
 
   const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
@@ -151,6 +153,7 @@ export function TemplateManager() {
 
       const payload = {
         user_id: user.id,
+        business_id: businessId,
         name: form.name.trim(),
         category: form.category,
         language: form.language.trim() || 'en_US',
