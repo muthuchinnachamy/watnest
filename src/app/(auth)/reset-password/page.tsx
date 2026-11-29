@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -13,25 +13,41 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { MessageSquare, CheckCircle } from "lucide-react";
+import { MessageSquare, CheckCircle, Loader2 } from "lucide-react";
 
 /**
  * Lands here only via /auth/callback?next=/reset-password after a
  * successful code exchange (forgot-password/page.tsx's
  * resetPasswordForEmail redirectTo) — by the time this renders,
- * updateUser({ password }) has a real (recovery) session to act on.
- * Arriving directly without going through the callback just means
- * the Supabase call below 401s, surfaced as a plain error message.
+ * updateUser({ password }) has a real (recovery) session to act on,
+ * set server-side via cookies by that callback.
+ *
+ * Checks for that session up front (rather than only finding out via
+ * a confusing 401 after the user fills the form) so a stale/expired
+ * link, or a direct visit that skipped the callback entirely, shows
+ * a clear error immediately.
  */
 export default function ResetPasswordPage() {
   const router = useRouter();
   const supabase = createClient();
 
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [hasSession, setHasSession] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const { data, error } = await supabase.auth.getSession();
+      setHasSession(!error && !!data.session);
+      setCheckingSession(false);
+    })();
+    // Runs once on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,15 +87,25 @@ export default function ResetPasswordPage() {
             )}
           </div>
           <CardTitle className="text-xl text-white">
-            {success ? "Password updated" : "Set a new password"}
+            {checkingSession ? "Checking your link…" : success ? "Password updated" : "Set a new password"}
           </CardTitle>
           <CardDescription className="text-slate-400">
-            {success
-              ? "Taking you to your dashboard…"
-              : "Choose a new password for your account."}
+            {checkingSession
+              ? "One moment"
+              : success
+                ? "Taking you to your dashboard…"
+                : hasSession
+                  ? "Choose a new password for your account."
+                  : "This link is invalid or has expired. Request a new one from the sign-in page."}
           </CardDescription>
         </CardHeader>
-        {!success && (
+        {checkingSession ? (
+          <CardContent>
+            <div className="flex justify-center py-6">
+              <Loader2 className="size-6 animate-spin text-slate-400" />
+            </div>
+          </CardContent>
+        ) : !hasSession ? null : !success && (
           <CardContent>
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               {error && (
