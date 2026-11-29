@@ -4,15 +4,18 @@ import { toDateOnly } from './period'
 
 /**
  * T9 item 1's metrics, for one business and one [start, end) window.
- * contacts/broadcasts/conversations/messages/button_responses/
- * contact_coupons are all `user_id`-scoped, not `business_id`-scoped
- * (CLAUDE.md's Phase 1 note) — so every query here runs against the
- * business owner's user_id, resolved once via business_users.
- * Callers (the /reports API route, the report-summary cron) are
- * themselves responsible for passing a client whose access is
- * already gated correctly (service-role after requireBusinessAccess,
- * same convention as every other admin-elevated read in this repo) —
- * this module does no authorization of its own.
+ * Since M1-7 (migrations 033/034), every tenant table — contacts,
+ * broadcasts, broadcast_recipients, button_responses, contact_coupons,
+ * messages — carries `business_id` as the real tenant boundary;
+ * `user_id` on these tables is "created_by" only (a staff member's
+ * rows are still this business's rows). Every query here filters by
+ * `business_id` directly — no more resolving the owner's user_id as
+ * a scoping proxy. Callers (the /reports API route, the
+ * report-summary cron) are themselves responsible for passing a
+ * client whose access is already gated correctly (service-role after
+ * requireBusinessAccess, same convention as every other
+ * admin-elevated read in this repo) — this module does no
+ * authorization of its own.
  */
 
 export interface ReportMetrics {
@@ -57,24 +60,10 @@ function countBy<T>(rows: T[], key: (r: T) => string): Record<string, number> {
   return out
 }
 
-/** Resolves the owner's user_id for a business — null if the business has no owner row. */
-export async function resolveOwnerUserIdForMetrics(
+/** The metrics for one business, over [start, end). */
+export async function getReportMetrics(
   db: SupabaseClient,
   businessId: string,
-): Promise<string | null> {
-  const { data } = await db
-    .from('business_users')
-    .select('user_id')
-    .eq('business_id', businessId)
-    .eq('role', 'owner')
-    .maybeSingle()
-  return (data as { user_id: string } | null)?.user_id ?? null
-}
-
-/** The metrics for one business owner's data, over [start, end). */
-export async function getReportMetricsForUser(
-  db: SupabaseClient,
-  ownerUserId: string,
   start: Date,
   end: Date,
 ): Promise<ReportMetrics> {
@@ -84,7 +73,7 @@ export async function getReportMetricsForUser(
   const { data: newOptInRows } = await db
     .from('contacts')
     .select('opt_in_source, opt_in_channel')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .eq('opt_in_status', 'yes')
     .gte('opt_in_at', startIso)
     .lt('opt_in_at', endIso)
@@ -93,14 +82,14 @@ export async function getReportMetricsForUser(
   const { data: activeRows } = await db
     .from('contacts')
     .select('id')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .eq('opt_in_status', 'yes')
     .lt('created_at', endIso)
 
   const { data: optOutRows } = await db
     .from('contacts')
     .select('id')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .eq('opt_in_status', 'no')
     .gte('opt_out_at', startIso)
     .lt('opt_out_at', endIso)
@@ -108,7 +97,7 @@ export async function getReportMetricsForUser(
   const { data: broadcastRows } = await db
     .from('broadcasts')
     .select('id, total_recipients, sent_count, delivered_count, read_count, failed_count')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .gte('created_at', startIso)
     .lt('created_at', endIso)
   const broadcasts = (broadcastRows ?? []) as {
@@ -141,7 +130,7 @@ export async function getReportMetricsForUser(
   const { data: buttonResponseRows } = await db
     .from('button_responses')
     .select('action, code, redeemed_at')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .gte('responded_at', startIso)
     .lt('responded_at', endIso)
   const buttonResponses = (buttonResponseRows ?? []) as { action: string; code: string | null; redeemed_at: string | null }[]
@@ -149,7 +138,7 @@ export async function getReportMetricsForUser(
   const { data: claimRedeemedRows } = await db
     .from('button_responses')
     .select('id')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .eq('action', 'claim_offer')
     .gte('redeemed_at', startIso)
     .lt('redeemed_at', endIso)
@@ -157,66 +146,58 @@ export async function getReportMetricsForUser(
   const { data: welcomeIssuedRows } = await db
     .from('contact_coupons')
     .select('id')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .gte('created_at', startIso)
     .lt('created_at', endIso)
 
   const { data: welcomeRedeemedRows } = await db
     .from('contact_coupons')
     .select('id')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .gte('redeemed_at', startIso)
     .lt('redeemed_at', endIso)
 
   const { data: welcomeExpiredRows } = await db
     .from('contact_coupons')
     .select('id')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .is('redeemed_at', null)
     .gte('expires_at', startIso)
     .lt('expires_at', endIso)
 
-  const { data: conversationRows } = await db.from('conversations').select('id').eq('user_id', ownerUserId)
-  const conversationIds = new Set(((conversationRows ?? []) as { id: string }[]).map((c) => c.id))
+  // messages carries business_id directly (M1-7) — no detour through
+  // conversations to collect ids first.
+  const { data: messageRows } = await db
+    .from('messages')
+    .select('conversation_id, sender_type, created_at')
+    .eq('business_id', businessId)
+    .gte('created_at', startIso)
+    .lt('created_at', endIso)
+  const messages = (messageRows ?? []) as { conversation_id: string; sender_type: string; created_at: string }[]
 
-  let inboundMessages = 0
-  let conversationsWithActivity = 0
-  let medianFirstReplyMinutes: number | null = null
-  if (conversationIds.size > 0) {
-    const { data: messageRows } = await db
-      .from('messages')
-      .select('conversation_id, sender_type, created_at')
-      .in('conversation_id', [...conversationIds])
-      .gte('created_at', startIso)
-      .lt('created_at', endIso)
-    const messages = (messageRows ?? []) as { conversation_id: string; sender_type: string; created_at: string }[]
-
-    const byConversation = new Map<string, typeof messages>()
-    for (const m of messages) {
-      const list = byConversation.get(m.conversation_id) ?? []
-      list.push(m)
-      byConversation.set(m.conversation_id, list)
-    }
-
-    inboundMessages = messages.filter((m) => m.sender_type === 'customer').length
-    conversationsWithActivity = [...byConversation.values()].filter((list) =>
-      list.some((m) => m.sender_type === 'customer'),
-    ).length
-
-    const replyMinutes: number[] = []
-    for (const list of byConversation.values()) {
-      const sorted = [...list].sort((a, b) => a.created_at.localeCompare(b.created_at))
-      const firstCustomer = sorted.find((m) => m.sender_type === 'customer')
-      if (!firstCustomer) continue
-      const firstReply = sorted.find(
-        (m) => m.sender_type !== 'customer' && m.created_at > firstCustomer.created_at,
-      )
-      if (!firstReply) continue
-      const minutes = (new Date(firstReply.created_at).getTime() - new Date(firstCustomer.created_at).getTime()) / 60000
-      replyMinutes.push(minutes)
-    }
-    medianFirstReplyMinutes = median(replyMinutes)
+  const byConversation = new Map<string, typeof messages>()
+  for (const m of messages) {
+    const list = byConversation.get(m.conversation_id) ?? []
+    list.push(m)
+    byConversation.set(m.conversation_id, list)
   }
+
+  const inboundMessages = messages.filter((m) => m.sender_type === 'customer').length
+  const conversationsWithActivity = [...byConversation.values()].filter((list) =>
+    list.some((m) => m.sender_type === 'customer'),
+  ).length
+
+  const replyMinutes: number[] = []
+  for (const list of byConversation.values()) {
+    const sorted = [...list].sort((a, b) => a.created_at.localeCompare(b.created_at))
+    const firstCustomer = sorted.find((m) => m.sender_type === 'customer')
+    if (!firstCustomer) continue
+    const firstReply = sorted.find((m) => m.sender_type !== 'customer' && m.created_at > firstCustomer.created_at)
+    if (!firstReply) continue
+    const minutes = (new Date(firstReply.created_at).getTime() - new Date(firstCustomer.created_at).getTime()) / 60000
+    replyMinutes.push(minutes)
+  }
+  const medianFirstReplyMinutes = median(replyMinutes)
 
   const welcomeIssued = welcomeIssuedRows?.length ?? 0
   const welcomeRedeemed = welcomeRedeemedRows?.length ?? 0
@@ -293,14 +274,14 @@ export interface ReportBroadcastRow {
 /** T9 item 2's "table: each broadcast in the period" — one row per broadcast, clicked/redeemed from button_responses. */
 export async function getReportBroadcastRows(
   db: SupabaseClient,
-  ownerUserId: string,
+  businessId: string,
   start: Date,
   end: Date,
 ): Promise<ReportBroadcastRow[]> {
   const { data: broadcastRows } = await db
     .from('broadcasts')
     .select('id, name, template_name, total_recipients, delivered_count, read_count')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .gte('created_at', start.toISOString())
     .lt('created_at', end.toISOString())
     .order('created_at', { ascending: false })
@@ -337,14 +318,14 @@ export async function getReportBroadcastRows(
 /** T9 item 2's "opt-ins per day" line chart — one point per IST calendar day in [start, end). */
 export async function getOptInsDailySeries(
   db: SupabaseClient,
-  ownerUserId: string,
+  businessId: string,
   start: Date,
   end: Date,
 ): Promise<{ date: string; count: number }[]> {
   const { data } = await db
     .from('contacts')
     .select('opt_in_at')
-    .eq('user_id', ownerUserId)
+    .eq('business_id', businessId)
     .eq('opt_in_status', 'yes')
     .gte('opt_in_at', start.toISOString())
     .lt('opt_in_at', end.toISOString())
@@ -362,16 +343,4 @@ export async function getOptInsDailySeries(
     series.push({ date: day, count: countsByDay.get(day) ?? 0 })
   }
   return series
-}
-
-/** business_id -> owner_user_id convenience wrapper for the /reports API route. */
-export async function getBusinessReportMetrics(
-  db: SupabaseClient,
-  businessId: string,
-  start: Date,
-  end: Date,
-): Promise<ReportMetrics | null> {
-  const ownerUserId = await resolveOwnerUserIdForMetrics(db, businessId)
-  if (!ownerUserId) return null
-  return getReportMetricsForUser(db, ownerUserId, start, end)
 }

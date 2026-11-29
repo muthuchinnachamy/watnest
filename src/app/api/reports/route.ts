@@ -3,12 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { requireBusinessAccess } from '@/lib/business/access'
 import { monthlyPeriod, weeklyPeriod, previousPeriod, type Period } from '@/lib/reports/period'
-import {
-  resolveOwnerUserIdForMetrics,
-  getReportMetricsForUser,
-  getReportBroadcastRows,
-  getOptInsDailySeries,
-} from '@/lib/reports/metrics'
+import { getReportMetrics, getReportBroadcastRows, getOptInsDailySeries } from '@/lib/reports/metrics'
 import { compareReportMetrics } from '@/lib/reports/compare'
 
 type RangeKey = 'this_month' | 'last_month' | 'this_week' | 'last_week' | 'custom'
@@ -74,17 +69,12 @@ export async function GET(request: NextRequest) {
   }
 
   const db = supabaseAdmin()
-  const ownerUserId = await resolveOwnerUserIdForMetrics(db, caller.businessId)
-  if (!ownerUserId) {
-    return NextResponse.json({ error: 'This business has no owner.' }, { status: 400 })
-  }
-
   const prev = previousPeriod(period)
   const [metrics, previousMetrics, broadcasts, optInsDaily] = await Promise.all([
-    getReportMetricsForUser(db, ownerUserId, period.start, period.end),
-    getReportMetricsForUser(db, ownerUserId, prev.start, prev.end),
-    getReportBroadcastRows(db, ownerUserId, period.start, period.end),
-    getOptInsDailySeries(db, ownerUserId, period.start, period.end),
+    getReportMetrics(db, caller.businessId, period.start, period.end),
+    getReportMetrics(db, caller.businessId, prev.start, prev.end),
+    getReportBroadcastRows(db, caller.businessId, period.start, period.end),
+    getOptInsDailySeries(db, caller.businessId, period.start, period.end),
   ])
 
   return NextResponse.json({

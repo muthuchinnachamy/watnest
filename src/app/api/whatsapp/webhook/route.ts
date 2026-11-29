@@ -740,11 +740,14 @@ async function processMessage(
     .eq('sender_type', 'customer')
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
 
-  // Insert via insert_inbound_message() (migration 014) — an
-  // INSERT ... ON CONFLICT (message_id) DO NOTHING under the hood, so
-  // a Meta-redelivered webhook for a message we already have never
-  // creates a second row. `inserted` comes back NULL (every field)
-  // when the conflict branch fired.
+  // Insert via insert_inbound_message() (migration 014, business_id
+  // param added in migration 035) — an INSERT ... ON CONFLICT
+  // (message_id) DO NOTHING under the hood, so a Meta-redelivered
+  // webhook for a message we already have never creates a second
+  // row. `inserted` comes back NULL (every field) when the conflict
+  // branch fired. business_id comes straight from `config` — the
+  // webhook already resolved it via resolveBusinessForPhoneNumber,
+  // nothing new to look up.
   const { data: inserted, error: msgError } = await supabaseAdmin().rpc(
     'insert_inbound_message',
     {
@@ -756,6 +759,7 @@ async function processMessage(
       p_created_at: new Date(parseInt(message.timestamp) * 1000).toISOString(),
       p_reply_to_message_id: replyToInternalId,
       p_interactive_reply_id: interactiveReplyId,
+      p_business_id: config.business_id,
     }
   )
 
@@ -960,10 +964,11 @@ async function processMessage(
         // keyword-sourced demo lead (distinct from a genuine QR
         // shop-discount opt-in, which uses source='qr' below), then run
         // the normal greeting/demo-video sequence.
-        await recordDemoProspect(supabaseAdmin(), userId, contactRecord.id, contentText, message.id)
+        await recordDemoProspect(supabaseAdmin(), userId, config.business_id, contactRecord.id, contentText, message.id)
         const greetingResult = await handleGreetingMessage({
           db: supabaseAdmin(),
           userId,
+          businessId: config.business_id,
           phoneNumberId: config.phone_number_id,
           contactId: contactRecord.id,
           conversationId: conversation.id,
@@ -991,6 +996,7 @@ async function processMessage(
       await handleQrOptInMessage({
         db: supabaseAdmin(),
         userId,
+        businessId: config.business_id,
         contactId: contactRecord.id,
         conversationId: conversation.id,
         currentOptInStatus: contactRecord.opt_in_status,
@@ -1016,6 +1022,7 @@ async function processMessage(
     const greetingResult = await handleGreetingMessage({
       db: supabaseAdmin(),
       userId,
+      businessId: config.business_id,
       phoneNumberId: config.phone_number_id,
       contactId: contactRecord.id,
       conversationId: conversation.id,

@@ -143,7 +143,7 @@ describe('sendResultsSummary', () => {
         report_runs: [
           { id: 'existing', business_id: BIZ, period_type: PERIOD.type, period_start: PERIOD.periodStartDate, status: 'sent' },
         ],
-        contacts: [{ user_id: OWNER, opt_in_status: 'yes', opt_in_at: PERIOD.start.toISOString(), opt_in_source: 'manual' }],
+        contacts: [{ business_id: BIZ, user_id: OWNER, opt_in_status: 'yes', opt_in_at: PERIOD.start.toISOString(), opt_in_source: 'manual' }],
       }),
     )
     const outcome = await sendResultsSummary(db, { businessId: BIZ, period: PERIOD })
@@ -180,7 +180,7 @@ describe('sendResultsSummary', () => {
     state.senderBusinessId = null
     const db = makeFakeDb(
       baseTables({
-        contacts: [{ user_id: OWNER, opt_in_status: 'yes', opt_in_at: PERIOD.start.toISOString(), opt_in_source: 'manual' }],
+        contacts: [{ business_id: BIZ, user_id: OWNER, opt_in_status: 'yes', opt_in_at: PERIOD.start.toISOString(), opt_in_source: 'manual' }],
       }),
     )
     const outcome = await sendResultsSummary(db, { businessId: BIZ, period: PERIOD })
@@ -190,7 +190,7 @@ describe('sendResultsSummary', () => {
   it('sends results_summary_v1 and records the WhatsApp message id on report_runs when the period had activity', async () => {
     const db = makeFakeDb(
       baseTables({
-        contacts: [{ user_id: OWNER, opt_in_status: 'yes', opt_in_at: PERIOD.start.toISOString(), opt_in_source: 'manual' }],
+        contacts: [{ business_id: BIZ, user_id: OWNER, opt_in_status: 'yes', opt_in_at: PERIOD.start.toISOString(), opt_in_source: 'manual' }],
       }),
     )
     const outcome = await sendResultsSummary(db, { businessId: BIZ, period: PERIOD })

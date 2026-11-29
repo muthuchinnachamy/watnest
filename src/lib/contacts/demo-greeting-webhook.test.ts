@@ -81,6 +81,7 @@ function makeFakeDb(opts: {
 
 const baseArgs = {
   userId: 'user-1',
+  businessId: 'biz-1',
   phoneNumberId: 'pnid-1',
   contactId: 'contact-1',
   conversationId: 'conv-1',
@@ -190,7 +191,7 @@ describe('handleGreetingMessage', () => {
     expect(resolveVideo).toHaveBeenCalledTimes(2)
     expect(resolveVideo).toHaveBeenLastCalledWith(
       db,
-      { userId: 'user-1', phoneNumberId: 'pnid-1' },
+      { userId: 'user-1', businessId: 'biz-1', phoneNumberId: 'pnid-1' },
       expect.objectContaining({ forceRefresh: true }),
     )
     expect(sendVideo).toHaveBeenCalledTimes(2)
@@ -230,8 +231,8 @@ describe('handleGreetingMessage', () => {
     })
 
     expect(result).toEqual({ handled: true, outcome: 'yes_tagged' })
-    expect(db.calls['tags.insert']).toEqual([{ user_id: 'user-1', name: 'demo_interested', color: '#10b981' }])
-    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id' }])
+    expect(db.calls['tags.insert']).toEqual([{ user_id: 'user-1', business_id: 'biz-1', name: 'demo_interested', color: '#10b981' }])
+    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id', business_id: 'biz-1' }])
     expect(sendText).toHaveBeenCalledWith(expect.objectContaining({ text: YES_REPLY_TEXT }))
   })
 
@@ -242,7 +243,7 @@ describe('handleGreetingMessage', () => {
     await handleGreetingMessage({ db, ...baseArgs, contact: { opt_in_status: 'yes' }, text: 'yes', sendText })
 
     expect(db.calls['tags.insert']).toBeUndefined()
-    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'existing-tag-id' }])
+    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'existing-tag-id', business_id: 'biz-1' }])
   })
 })
 
@@ -253,7 +254,7 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: { media_id: 'cached-id', uploaded_at: now.toISOString() } })
     const uploadFromDisk = vi.fn()
 
-    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, { now, uploadFromDisk, publicLinkFallback: 'link' })
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', businessId: 'biz-1', phoneNumberId: 'pnid-1' }, { now, uploadFromDisk, publicLinkFallback: 'link' })
 
     expect(ref).toEqual({ id: 'cached-id' })
     expect(uploadFromDisk).not.toHaveBeenCalled()
@@ -264,13 +265,14 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: { media_id: 'old-id', uploaded_at: staleUploadedAt } })
     const uploadFromDisk = vi.fn().mockResolvedValue('new-id')
 
-    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, { now, uploadFromDisk, publicLinkFallback: 'link' })
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', businessId: 'biz-1', phoneNumberId: 'pnid-1' }, { now, uploadFromDisk, publicLinkFallback: 'link' })
 
     expect(uploadFromDisk).toHaveBeenCalledTimes(1)
     expect(ref).toEqual({ id: 'new-id' })
     expect(db.calls['app_media.upsert']).toEqual([
       {
         user_id: 'user-1',
+        business_id: 'biz-1',
         phone_number_id: 'pnid-1',
         key: 'demo_video',
         media_id: 'new-id',
@@ -283,7 +285,7 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: null })
     const uploadFromDisk = vi.fn().mockRejectedValue(new Error('disk file missing'))
 
-    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, {
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', businessId: 'biz-1', phoneNumberId: 'pnid-1' }, {
       now,
       uploadFromDisk,
       publicLinkFallback: 'https://example.com/public-assets/demo.mp4',
@@ -296,7 +298,7 @@ describe('resolveDemoVideoRef', () => {
     const db = makeFakeDb({ appMediaRow: { media_id: 'cached-id', uploaded_at: now.toISOString() } })
     const uploadFromDisk = vi.fn().mockResolvedValue('forced-new-id')
 
-    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', phoneNumberId: 'pnid-1' }, {
+    const ref = await resolveDemoVideoRef(db, { userId: 'user-1', businessId: 'biz-1', phoneNumberId: 'pnid-1' }, {
       now,
       uploadFromDisk,
       publicLinkFallback: 'link',
@@ -312,22 +314,22 @@ describe('recordDemoProspect', () => {
   it('records consent with source=keyword (not qr) and tags demo_prospect, with no coupon side effect', async () => {
     const db = makeFakeDb()
 
-    await recordDemoProspect(db, 'user-1', 'contact-1', 'OFFERS #demo', 'wamid.1')
+    await recordDemoProspect(db, 'user-1', 'biz-1', 'contact-1', 'OFFERS #demo', 'wamid.1')
 
     expect(recordOptInMock).toHaveBeenCalledWith(
       db,
       expect.objectContaining({ contactId: 'contact-1', source: 'keyword', rawMessageId: 'wamid.1' }),
     )
-    expect(db.calls['tags.insert']).toEqual([{ user_id: 'user-1', name: 'demo_prospect', color: '#10b981' }])
-    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id' }])
+    expect(db.calls['tags.insert']).toEqual([{ user_id: 'user-1', business_id: 'biz-1', name: 'demo_prospect', color: '#10b981' }])
+    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id', business_id: 'biz-1' }])
   })
 
   it('still tags the contact even if consent recording fails', async () => {
     const db = makeFakeDb()
     recordOptInMock.mockRejectedValueOnce(new Error('db down'))
 
-    await recordDemoProspect(db, 'user-1', 'contact-1', 'OFFERS #demo')
+    await recordDemoProspect(db, 'user-1', 'biz-1', 'contact-1', 'OFFERS #demo')
 
-    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id' }])
+    expect(db.calls['contact_tags.upsert']).toEqual([{ contact_id: 'contact-1', tag_id: 'new-tag-id', business_id: 'biz-1' }])
   })
 })

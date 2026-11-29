@@ -19,6 +19,7 @@ import type { OptInStatus } from '@/types'
 async function findOrCreateTag(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   name: string,
 ): Promise<string> {
   const { data: existing } = await db
@@ -32,7 +33,7 @@ async function findOrCreateTag(
 
   const { data: created, error } = await db
     .from('tags')
-    .insert({ user_id: userId, name, color: '#f59e0b' })
+    .insert({ user_id: userId, business_id: businessId, name, color: '#f59e0b' })
     .select('id')
     .single()
 
@@ -98,6 +99,7 @@ async function getLatestCoupon(db: SupabaseClient, contactId: string): Promise<C
 async function getOrCreateCoupon(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   contactId: string,
   source: string,
   amount: number,
@@ -115,7 +117,7 @@ async function getOrCreateCoupon(
   const expiresAt = computeExpiresAt(validityDays, now)
   const { data: created, error } = await db
     .from('contact_coupons')
-    .insert({ user_id: userId, contact_id: contactId, source, code, amount, type, expires_at: expiresAt })
+    .insert({ user_id: userId, business_id: businessId, contact_id: contactId, source, code, amount, type, expires_at: expiresAt })
     .select(COUPON_ROW_SELECT)
     .single()
   if (created) return rowToResult(created as CouponRow)
@@ -133,6 +135,7 @@ export interface HandleQrOptInArgs {
    *  send goes through engineSendText's own service-role client. */
   db: SupabaseClient
   userId: string
+  businessId: string
   contactId: string
   conversationId: string
   /** The contact's opt_in_status BEFORE this message — the caller
@@ -190,6 +193,7 @@ export async function handleQrOptInMessage(args: HandleQrOptInArgs): Promise<voi
   const {
     db,
     userId,
+    businessId,
     contactId,
     conversationId,
     currentOptInStatus,
@@ -229,7 +233,7 @@ export async function handleQrOptInMessage(args: HandleQrOptInArgs): Promise<voi
       return
     }
 
-    const coupon = await getOrCreateCoupon(db, userId, contactId, source, couponAmount, couponType, couponValidityDays, now)
+    const coupon = await getOrCreateCoupon(db, userId, businessId, contactId, source, couponAmount, couponType, couponValidityDays, now)
     const template = lang === 'ta' ? qrReplies.qrAlreadySubscribedTa : qrReplies.qrAlreadySubscribedEn
     const text = appendValidity(
       template
@@ -258,7 +262,7 @@ export async function handleQrOptInMessage(args: HandleQrOptInArgs): Promise<voi
   })
 
   try {
-    const tagId = await findOrCreateTag(db, userId, `optin:${source}`)
+    const tagId = await findOrCreateTag(db, userId, businessId, `optin:${source}`)
     await db
       .from('contact_tags')
       .upsert(
@@ -284,7 +288,7 @@ export async function handleQrOptInMessage(args: HandleQrOptInArgs): Promise<voi
     return
   }
 
-  const coupon = await getOrCreateCoupon(db, userId, contactId, source, couponAmount, couponType, couponValidityDays, now)
+  const coupon = await getOrCreateCoupon(db, userId, businessId, contactId, source, couponAmount, couponType, couponValidityDays, now)
   const template = lang === 'ta' ? qrReplies.qrWelcomeTa : qrReplies.qrWelcomeEn
   const text = appendValidity(
     template

@@ -83,6 +83,7 @@ function makeFakeDb(
 
 const baseArgs = {
   userId: 'user-1',
+  businessId: 'business-1',
   contactId: 'contact-1',
   conversationId: 'conv-1',
   source: 'counter',
@@ -102,6 +103,7 @@ describe('handleQrOptInMessage — shop-tag coupon', () => {
     expect(db.calls['contact_coupons.insert']).toEqual([
       {
         user_id: 'user-1',
+        business_id: 'business-1',
         contact_id: 'contact-1',
         source: 'counter',
         code: expect.any(String),

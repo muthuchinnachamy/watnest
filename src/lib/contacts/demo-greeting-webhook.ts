@@ -36,6 +36,7 @@ export interface ResolveVideoDeps {
 
 export interface AppMediaIds {
   userId: string
+  businessId: string
   phoneNumberId: string
 }
 
@@ -77,6 +78,7 @@ export async function resolveDemoVideoRef(
     await db.from('app_media').upsert(
       {
         user_id: ids.userId,
+        business_id: ids.businessId,
         phone_number_id: ids.phoneNumberId,
         key: DEMO_MEDIA_KEY,
         media_id: mediaId,
@@ -94,7 +96,7 @@ export async function resolveDemoVideoRef(
   }
 }
 
-async function findOrCreateTag(db: SupabaseClient, userId: string, name: string): Promise<string> {
+async function findOrCreateTag(db: SupabaseClient, userId: string, businessId: string, name: string): Promise<string> {
   const { data: existing } = await db
     .from('tags')
     .select('id')
@@ -105,7 +107,7 @@ async function findOrCreateTag(db: SupabaseClient, userId: string, name: string)
 
   const { data: created, error } = await db
     .from('tags')
-    .insert({ user_id: userId, name, color: '#10b981' })
+    .insert({ user_id: userId, business_id: businessId, name, color: '#10b981' })
     .select('id')
     .single()
   if (error || !created) {
@@ -125,6 +127,7 @@ const DEMO_PROSPECT_TAG = 'demo_prospect'
 export async function recordDemoProspect(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   contactId: string,
   messageText: string,
   rawMessageId?: string,
@@ -135,11 +138,11 @@ export async function recordDemoProspect(
     console.error('[greeting] demo_prospect consent recording failed:', err instanceof Error ? err.message : err)
   }
   try {
-    const tagId = await findOrCreateTag(db, userId, DEMO_PROSPECT_TAG)
+    const tagId = await findOrCreateTag(db, userId, businessId, DEMO_PROSPECT_TAG)
     await db
       .from('contact_tags')
       .upsert(
-        { contact_id: contactId, tag_id: tagId },
+        { contact_id: contactId, tag_id: tagId, business_id: businessId },
         { onConflict: 'contact_id,tag_id', ignoreDuplicates: true },
       )
   } catch (err) {
@@ -156,6 +159,7 @@ export interface GreetingContact {
 export interface HandleGreetingArgs {
   db: SupabaseClient
   userId: string
+  businessId: string
   /** Phase 1 — keys the app_media demo-video cache; a Meta media id
    *  is tied to the specific number it was uploaded through. */
   phoneNumberId: string
@@ -187,6 +191,7 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
   const {
     db,
     userId,
+    businessId,
     phoneNumberId,
     contactId,
     conversationId,
@@ -210,11 +215,11 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
 
   if (isYes) {
     try {
-      const tagId = await findOrCreateTag(db, userId, DEMO_INTERESTED_TAG)
+      const tagId = await findOrCreateTag(db, userId, businessId, DEMO_INTERESTED_TAG)
       await db
         .from('contact_tags')
         .upsert(
-          { contact_id: contactId, tag_id: tagId },
+          { contact_id: contactId, tag_id: tagId, business_id: businessId },
           { onConflict: 'contact_id,tag_id', ignoreDuplicates: true },
         )
     } catch (err) {
@@ -243,7 +248,7 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
   const publicLinkFallback = args.publicLinkFallback ?? ''
 
   try {
-    const ref = await resolveVideo(db, { userId, phoneNumberId }, { now, uploadFromDisk, publicLinkFallback })
+    const ref = await resolveVideo(db, { userId, businessId, phoneNumberId }, { now, uploadFromDisk, publicLinkFallback })
     const video = ref.id ? { id: ref.id } : { link: ref.link! }
     try {
       await sendVideo({ userId, conversationId, contactId, video, caption: DEMO_VIDEO_CAPTION })
@@ -256,7 +261,7 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
         '[greeting] cached media id rejected, re-uploading once:',
         sendErr instanceof Error ? sendErr.message : sendErr,
       )
-      const retryRef = await resolveVideo(db, { userId, phoneNumberId }, { now, uploadFromDisk, publicLinkFallback, forceRefresh: true })
+      const retryRef = await resolveVideo(db, { userId, businessId, phoneNumberId }, { now, uploadFromDisk, publicLinkFallback, forceRefresh: true })
       const retryVideo = retryRef.id ? { id: retryRef.id } : { link: retryRef.link! }
       await sendVideo({ userId, conversationId, contactId, video: retryVideo, caption: DEMO_VIDEO_CAPTION })
     }

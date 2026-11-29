@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { getReportMetricsForUser, hasReportActivity } from './metrics'
+import { getReportMetrics, hasReportActivity } from './metrics'
 import { getReportsSenderBusinessId } from './reports-sender'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
@@ -94,7 +94,7 @@ export async function sendResultsSummary(
   const { data: profile } = await db.from('profiles').select('full_name').eq('user_id', ownerUserId).maybeSingle()
   const ownerName = (profile as { full_name: string | null } | null)?.full_name ?? 'there'
 
-  const metrics = await getReportMetricsForUser(db, ownerUserId, period.start, period.end)
+  const metrics = await getReportMetrics(db, businessId, period.start, period.end)
   if (!hasReportActivity(metrics)) {
     await finish('skipped', { reason: 'no_activity' })
     return { status: 'skipped', reason: 'no_activity' }
