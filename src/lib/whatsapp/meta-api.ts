@@ -300,6 +300,46 @@ export async function sendVideoMessage(args: SendVideoMessageArgs): Promise<Meta
   return { messageId: data.messages[0].id }
 }
 
+export interface SendLocationMessageArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  latitude: number
+  longitude: number
+  name?: string
+  address?: string
+}
+
+/** Send a standalone location message (catalog "Visit shop" action). */
+export async function sendLocationMessage(args: SendLocationMessageArgs): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, latitude, longitude, name, address } = args
+  const url = `${META_API_BASE}/${phoneNumberId}/messages`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'location',
+      location: {
+        latitude,
+        longitude,
+        ...(name ? { name } : {}),
+        ...(address ? { address } : {}),
+      },
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
 /** Either Meta's own media id (preferred — see uploadMedia below, reused
  *  across every recipient of a broadcast) or a public HTTPS link Meta
  *  fetches itself. Exactly one of the two, matching Meta's own
@@ -575,8 +615,21 @@ export interface SendInteractiveButtonsArgs {
   to: string
   /** The body text — what the customer reads above the buttons. */
   bodyText: string
-  /** Optional plain-text header (≤ 60 chars). */
+  /** Optional plain-text header (≤ 60 chars). Mutually exclusive with
+   *  headerImage — an image header leaves no room for a text one. */
   headerText?: string
+  /**
+   * Optional image header — renders the photo, body text, and buttons
+   * as ONE message bubble (a "product card"), instead of a separate
+   * image message followed by a buttons message. Use this over a
+   * separate sendImageMessage + sendInteractiveButtons pair whenever
+   * the two need to land together: Meta can deliver a plain image
+   * message slower than a lightweight interactive one sent right
+   * after it (the image needs fetching/transcoding first), so two
+   * separate sends can visibly arrive out of order on the customer's
+   * phone even though they were submitted in order.
+   */
+  headerImage?: { link: string } | { id: string }
   /** Optional grey footer line under the buttons (≤ 60 chars). */
   footerText?: string
   /** 1–3 buttons. Validated against Meta's limits before sending. */
@@ -598,10 +651,10 @@ export async function sendInteractiveButtons(
 ): Promise<MetaSendResult> {
   const {
     phoneNumberId, accessToken, to,
-    bodyText, headerText, footerText, buttons, contextMessageId,
+    bodyText, headerText, headerImage, footerText, buttons, contextMessageId,
   } = args
   validateInteractiveBody(bodyText)
-  validateInteractiveHeaderFooter(headerText, footerText)
+  validateInteractiveHeaderFooter(headerImage ? undefined : headerText, footerText)
   if (buttons.length < 1 || buttons.length > INTERACTIVE_LIMITS.maxButtons) {
     throw new Error(
       `Interactive button message requires 1-${INTERACTIVE_LIMITS.maxButtons} buttons (got ${buttons.length}).`
@@ -627,7 +680,8 @@ export async function sendInteractiveButtons(
       })),
     },
   }
-  if (headerText) interactive.header = { type: 'text', text: headerText }
+  if (headerImage) interactive.header = { type: 'image', image: headerImage }
+  else if (headerText) interactive.header = { type: 'text', text: headerText }
   if (footerText) interactive.footer = { text: footerText }
 
   const body: Record<string, unknown> = {

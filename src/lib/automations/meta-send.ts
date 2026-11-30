@@ -4,7 +4,10 @@ import {
   sendImageMessage,
   sendVideoMessage,
   sendInteractiveList,
+  sendInteractiveButtons,
+  sendLocationMessage,
   type InteractiveListSection,
+  type InteractiveButton,
 } from '@/lib/whatsapp/meta-api'
 import { sendTemplateWithFallbacks } from '@/lib/broadcasts/template-send'
 import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
@@ -70,6 +73,27 @@ interface SendInteractiveListArgs {
   sections: InteractiveListSection[]
 }
 
+interface SendInteractiveButtonsArgs {
+  userId: string
+  conversationId: string
+  contactId: string
+  bodyText: string
+  buttons: InteractiveButton[]
+  /** Public HTTPS link — combines photo + body + buttons into one
+   *  message bubble (see meta-api.ts's SendInteractiveButtonsArgs). */
+  headerImageUrl?: string
+}
+
+interface SendLocationArgs {
+  userId: string
+  conversationId: string
+  contactId: string
+  latitude: number
+  longitude: number
+  name?: string
+  address?: string
+}
+
 export async function engineSendText(args: SendTextArgs): Promise<{ whatsapp_message_id: string }> {
   return sendViaMeta({ ...args, kind: 'text' })
 }
@@ -98,12 +122,26 @@ export async function engineSendInteractiveList(
   return sendViaMeta({ ...args, kind: 'interactive_list' })
 }
 
+export async function engineSendInteractiveButtons(
+  args: SendInteractiveButtonsArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  return sendViaMeta({ ...args, kind: 'interactive_buttons' })
+}
+
+export async function engineSendLocation(
+  args: SendLocationArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  return sendViaMeta({ ...args, kind: 'location' })
+}
+
 type SendInput =
   | (SendTextArgs & { kind: 'text' })
   | (SendTemplateArgs & { kind: 'template' })
   | (SendImageArgs & { kind: 'image' })
   | (SendVideoArgs & { kind: 'video' })
   | (SendInteractiveListArgs & { kind: 'interactive_list' })
+  | (SendInteractiveButtonsArgs & { kind: 'interactive_buttons' })
+  | (SendLocationArgs & { kind: 'location' })
 
 async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
   const db = supabaseAdmin()
@@ -186,6 +224,29 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       })
       return r.messageId
     }
+    if (input.kind === 'interactive_buttons') {
+      const r = await sendInteractiveButtons({
+        phoneNumberId: client.phoneNumberId,
+        accessToken,
+        to: phone,
+        bodyText: input.bodyText,
+        buttons: input.buttons,
+        headerImage: input.headerImageUrl ? { link: input.headerImageUrl } : undefined,
+      })
+      return r.messageId
+    }
+    if (input.kind === 'location') {
+      const r = await sendLocationMessage({
+        phoneNumberId: client.phoneNumberId,
+        accessToken,
+        to: phone,
+        latitude: input.latitude,
+        longitude: input.longitude,
+        name: input.name,
+        address: input.address,
+      })
+      return r.messageId
+    }
     const r = await sendTextMessage({
       phoneNumberId: client.phoneNumberId,
       accessToken,
@@ -230,20 +291,30 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         ? 'image'
         : input.kind === 'video'
           ? 'video'
-          : input.kind === 'interactive_list'
+          : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
             ? 'interactive'
-            : 'text'
+            : input.kind === 'location'
+              ? 'location'
+              : 'text'
   const content_text =
     input.kind === 'text'
       ? input.text
       : input.kind === 'image' || input.kind === 'video'
         ? input.caption ?? null
-        : input.kind === 'interactive_list'
+        : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
           ? input.bodyText
-          : null
+          : input.kind === 'location'
+            ? [input.name, input.address].filter(Boolean).join(' - ') || null
+            : null
   const template_name = input.kind === 'template' ? input.templateName : null
   const media_url =
-    input.kind === 'image' ? input.imageUrl : input.kind === 'video' && 'link' in input.video ? input.video.link : null
+    input.kind === 'image'
+      ? input.imageUrl
+      : input.kind === 'video' && 'link' in input.video
+        ? input.video.link
+        : input.kind === 'interactive_buttons'
+          ? input.headerImageUrl ?? null
+          : null
 
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: input.conversationId,
@@ -271,9 +342,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
             ? input.caption || '[image]'
             : input.kind === 'video'
               ? input.caption || '[video]'
-              : input.kind === 'interactive_list'
+              : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
                 ? input.bodyText
-                : input.text,
+                : input.kind === 'location'
+                  ? input.name || '[location]'
+                  : input.text,
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
