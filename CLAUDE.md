@@ -38,6 +38,7 @@ Meta Graph API is called only through src/lib/whatsapp/meta-api.ts.
 - After changes run: npm run lint && npm run typecheck && npm test && npm run build.
 
 ## Working rules (token budget)Read docs/phase0/FIX_BROADCAST.md and do it.
+- Current status and next tasks: docs/phase0/STATUS.md
 - Do not commit or push unless I explicitly say so.
 - Keep reports short: a table or max 15 lines. No full file dumps, no long diffs in chat.
 - Read only the files needed for the task; use grep/glob first, then read the specific ranges.
