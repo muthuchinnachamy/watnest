@@ -415,6 +415,27 @@ export interface ButtonResponse {
 }
 
 // ============================================================
+// Product catalog (migration 038 — docs/phase0/DEMO_CATALOG_FLOW.md)
+// ============================================================
+
+export type EnquiryAction = 'interested' | 'ask_details' | 'visit_shop' | 'hold' | 'talk_to_shop';
+export type EnquiryStatus = 'new' | 'contacted' | 'closed';
+
+export interface ProductEnquiry {
+  id: string;
+  business_id: string;
+  contact_id: string;
+  product_id: string | null;
+  action: EnquiryAction;
+  language: 'en' | 'ta';
+  note?: string | null;
+  status: EnquiryStatus;
+  created_at: string;
+  contact?: Contact;
+  product?: { id: string; name_en: string; name_ta: string; image_url: string | null } | null;
+}
+
+// ============================================================
 // Automations (migration 006)
 // ============================================================
 

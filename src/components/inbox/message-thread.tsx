@@ -37,6 +37,7 @@ import { MessageActions } from "./message-actions";
 import { MessageComposer } from "./message-composer";
 import { TemplatePicker } from "./template-picker";
 import { buildReplyPreview } from "./reply-quote";
+import { LatestEnquiryChip } from "./latest-enquiry-chip";
 import { toast } from "sonner";
 
 interface ReplyDraft {
@@ -740,6 +741,7 @@ export function MessageThread({
             <Clock className="h-3 w-3" />
             {sessionInfo.remaining}
           </Badge>
+          <LatestEnquiryChip contactId={contact.id} />
         </div>
 
         <div className="flex items-center gap-2">

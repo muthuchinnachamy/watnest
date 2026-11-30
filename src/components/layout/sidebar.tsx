@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useBusinessRole } from "@/hooks/use-business-role";
 import { useTotalUnread } from "@/hooks/use-total-unread";
+import { useNewEnquiryCount } from "@/hooks/use-new-enquiry-count";
 import {
   LayoutDashboard,
   MessageSquare,
@@ -24,6 +25,7 @@ import {
   ShieldCheck,
   UserPlus,
   FileBarChart,
+  ShoppingBag,
 } from "lucide-react";
 import {
   Avatar,
@@ -54,6 +56,7 @@ const navItems: NavItem[] = [
   { href: "/inbox", label: "Inbox", icon: MessageSquare },
   { href: "/contacts", label: "Contacts", icon: Users },
   { href: "/pipelines", label: "Pipelines", icon: GitBranch },
+  { href: "/enquiries", label: "Enquiries", icon: ShoppingBag },
   { href: "/broadcasts", label: "Broadcasts", icon: Radio },
   { href: "/responses", label: "Responses", icon: MousePointerClick },
   { href: "/redeem", label: "Redeem", icon: Ticket },
@@ -79,6 +82,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const { profile, isPlatformAdmin, signOut } = useAuth();
   const { role } = useBusinessRole();
   const totalUnread = useTotalUnread();
+  const newEnquiryCount = useNewEnquiryCount();
 
   // Platform-admin-only cross-business view (M1-2, PLATFORM_ADMIN_EMAILS)
   // — never shown to a regular shop-owner account.
@@ -175,6 +179,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
 
               const showUnreadDot =
                 item.href === "/inbox" && totalUnread > 0 && !isActive;
+              const enquiryBadge =
+                item.href === "/enquiries" && newEnquiryCount > 0 ? newEnquiryCount : null;
 
               return (
                 <li key={item.href}>
@@ -205,6 +211,14 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                       >
                         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
                         <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+                      </span>
+                    )}
+                    {enquiryBadge !== null && (
+                      <span
+                        aria-label={`${enquiryBadge} new enquir${enquiryBadge === 1 ? "y" : "ies"}`}
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+                      >
+                        {enquiryBadge}
                       </span>
                     )}
                   </Link>
