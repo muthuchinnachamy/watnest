@@ -43,18 +43,18 @@ async function findOrCreateTag(
   return created.id as string
 }
 
-function generateWelcomeCode(): string {
+export function generateWelcomeCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000))
 }
 
-function computeExpiresAt(validityDays: number | null, now: Date): string | null {
+export function computeExpiresAt(validityDays: number | null, now: Date): string | null {
   if (!validityDays) return null
   const expires = new Date(now)
   expires.setDate(expires.getDate() + validityDays)
   return expires.toISOString()
 }
 
-interface CouponResult {
+export interface CouponResult {
   code: string
   amount: number
   type: WelcomeOfferType
@@ -96,7 +96,7 @@ async function getLatestCoupon(db: SupabaseClient, contactId: string): Promise<C
  * as-is (history, visible as "Expired" in /redeem), never overwritten
  * — a rescan of a still-active one returns the same code unchanged.
  */
-async function getOrCreateCoupon(
+export async function getOrCreateCoupon(
   db: SupabaseClient,
   userId: string,
   businessId: string,

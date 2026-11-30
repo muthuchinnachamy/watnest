@@ -139,6 +139,29 @@ describe('handleGreetingMessage', () => {
     expect(sendVideo).not.toHaveBeenCalled()
   })
 
+  it('suppressRepeatText skips the repeat text but still reports throttled_repeat — caller takes over', async () => {
+    const db = makeFakeDb()
+    const sendText = vi.fn().mockResolvedValue({ whatsapp_message_id: 'm1' })
+    const sendVideo = vi.fn()
+    const now = new Date('2026-01-10T12:00:00Z')
+    const lastDemoSentAt = new Date(now.getTime() - 60 * 60 * 1000).toISOString() // 1h ago
+
+    const result = await handleGreetingMessage({
+      db,
+      ...baseArgs,
+      contact: { opt_in_status: 'yes', last_demo_sent_at: lastDemoSentAt },
+      text: 'hello',
+      now,
+      sendText,
+      sendVideo,
+      suppressRepeatText: true,
+    })
+
+    expect(result).toEqual({ handled: true, outcome: 'throttled_repeat' })
+    expect(sendText).not.toHaveBeenCalled()
+    expect(sendVideo).not.toHaveBeenCalled()
+  })
+
   it('sends welcome text + video and stamps last_demo_sent_at outside the throttle window', async () => {
     const db = makeFakeDb()
     const sendText = vi.fn().mockResolvedValue({ whatsapp_message_id: 'm1' })

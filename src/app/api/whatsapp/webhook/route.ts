@@ -19,6 +19,7 @@ import { findQrTagOwner, buildForeignTagReplyText } from '@/lib/contacts/qr-tag-
 import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
 import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
 import { handleGreetingMessage, recordDemoProspect } from '@/lib/contacts/demo-greeting-webhook'
+import { handleCatalogReply, handleCatalogText, startCatalogFlow } from '@/lib/catalog/catalog-webhook'
 import { engineSendText } from '@/lib/automations/meta-send'
 import { isDemoBusiness } from '@/lib/leads/demo-business'
 import { isLeadSourceTag, type LeadSourceTag } from '@/lib/leads/lead-capture'
@@ -866,6 +867,26 @@ async function processMessage(
   }
 
   // ============================================================
+  // Demo catalog flow (docs/phase0/DEMO_CATALOG_FLOW.md) — a tap on
+  // a button/list row the catalog module itself sent (id prefixed
+  // "CAT:"). Checked right after the lead-pipeline's own structured
+  // ids, same reasoning: not customer-typed text, must never be
+  // misread as a STOP/opt-in keyword. Demo business only for now.
+  // ============================================================
+  if (isDemoBusiness(config.business_id) && message.type === 'interactive' && interactiveReplyId?.startsWith('CAT:')) {
+    const catalogResult = await handleCatalogReply({
+      db: supabaseAdmin(),
+      userId,
+      businessId: config.business_id,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      contact: contactRecord,
+      replyId: interactiveReplyId,
+    })
+    if (catalogResult.handled) return
+  }
+
+  // ============================================================
   // Built-in consent keywords (STOP/START, English + Tamil) + QR
   // standee opt-in ("OFFERS #<source>", T4).
   //
@@ -897,6 +918,24 @@ async function processMessage(
         text: contentText,
       })
       if (areaResult.handled) return
+    }
+
+    // Demo catalog flow: "MENU" / "மெனு" typed at any time jumps back
+    // to Step 1/2, regardless of whatever else the contact was doing.
+    // Checked before STOP/opt-in classification for the same reason
+    // as the area-reply check above — must never be misread as a
+    // keyword. Demo business only for now.
+    if (isDemoBusiness(config.business_id)) {
+      const menuResult = await handleCatalogText({
+        db: supabaseAdmin(),
+        userId,
+        businessId: config.business_id,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        contact: contactRecord,
+        text: contentText,
+      })
+      if (menuResult.handled) return
     }
 
     const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
@@ -976,6 +1015,7 @@ async function processMessage(
           text: 'demo',
           uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
           publicLinkFallback: demoVideoPublicLink(),
+          suppressRepeatText: true,
         })
         if (greetingResult.outcome === 'demo_sent') {
           await upsertLeadAndAskBusinessType({
@@ -988,6 +1028,20 @@ async function processMessage(
             phone: senderPhone,
             sourceTag: tag as LeadSourceTag,
           })
+        }
+        // "demo_sent" (first contact) and "throttled_repeat" (every
+        // later greeting — the video doesn't need to replay) both jump
+        // straight into the catalog: language buttons if the contact
+        // hasn't chosen one yet, else the main menu.
+        if (greetingResult.outcome === 'demo_sent' || greetingResult.outcome === 'throttled_repeat') {
+          await startCatalogFlow({
+            db: supabaseAdmin(),
+            userId,
+            businessId: config.business_id,
+            contactId: contactRecord.id,
+            conversationId: conversation.id,
+            contact: contactRecord,
+          }).catch((err) => console.error('[catalog] startCatalogFlow after demo video failed:', err))
         }
         if (greetingResult.handled) return
       }
@@ -1030,6 +1084,7 @@ async function processMessage(
       text: contentText,
       uploadFromDisk: () => uploadDemoVideoFromDisk(config.phone_number_id, accessToken),
       publicLinkFallback: demoVideoPublicLink(),
+      suppressRepeatText: isDemoBusiness(config.business_id),
     })
     if (greetingResult.outcome === 'demo_sent' && isDemoBusiness(config.business_id)) {
       // Plain "hi"/"hello" greeting with no QR tag — still a lead for
@@ -1044,6 +1099,25 @@ async function processMessage(
         phone: senderPhone,
         sourceTag: null,
       })
+    }
+    // "Existing demo video behaviour stays for the first contact; then
+    // continue to Step 1" (DEMO_CATALOG_FLOW.md) — "demo_sent" (first
+    // contact) and "throttled_repeat" (every later greeting — no need
+    // to replay the video) both jump straight into the catalog instead
+    // of the generic "Hi again" text. Demo business only — every other
+    // business just gets the plain repeat-greeting reply, unchanged.
+    if (
+      isDemoBusiness(config.business_id) &&
+      (greetingResult.outcome === 'demo_sent' || greetingResult.outcome === 'throttled_repeat')
+    ) {
+      await startCatalogFlow({
+        db: supabaseAdmin(),
+        userId,
+        businessId: config.business_id,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        contact: contactRecord,
+      }).catch((err) => console.error('[catalog] startCatalogFlow after demo video failed:', err))
     }
     if (greetingResult.handled) return
 

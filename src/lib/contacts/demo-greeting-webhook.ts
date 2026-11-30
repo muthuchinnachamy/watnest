@@ -173,6 +173,14 @@ export interface HandleGreetingArgs {
   resolveVideo?: typeof resolveDemoVideoRef
   uploadFromDisk?: () => Promise<string>
   publicLinkFallback?: string
+  /**
+   * When true, a repeat greeting inside the throttle window sends
+   * nothing here — the caller (webhook route.ts) takes over instead,
+   * e.g. to launch the catalog flow rather than a plain "Hi again"
+   * text. Used by the demo business only; every other caller keeps
+   * the default (send REPEAT_GREETING_TEXT).
+   */
+  suppressRepeatText?: boolean
 }
 
 export interface HandleGreetingResult {
@@ -236,9 +244,11 @@ export async function handleGreetingMessage(args: HandleGreetingArgs): Promise<H
   }
 
   if (isWithinThrottle(contact.last_demo_sent_at, now)) {
-    await sendText({ userId, conversationId, contactId, text: REPEAT_GREETING_TEXT }).catch((err) =>
-      console.error('[greeting] repeat reply failed:', err instanceof Error ? err.message : err),
-    )
+    if (!args.suppressRepeatText) {
+      await sendText({ userId, conversationId, contactId, text: REPEAT_GREETING_TEXT }).catch((err) =>
+        console.error('[greeting] repeat reply failed:', err instanceof Error ? err.message : err),
+      )
+    }
     return { handled: true, outcome: 'throttled_repeat' }
   }
 

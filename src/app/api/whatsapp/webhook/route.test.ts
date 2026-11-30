@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
     opt_in_status: "pending" as "pending" | "yes" | "no",
     opt_in_source: null as string | null,
     opt_in_channel: null as string | null,
+    last_demo_sent_at: null as string | null,
+    language: null as string | null,
+    bot_paused_until: null as string | null,
   },
   // Tracks whether findOrCreateTag's insert path has run for this test
   // — the fake "tags" table below has no real rows, just this flag.
@@ -85,6 +88,9 @@ const handleButtonTapMock = vi.hoisted(() =>
 const engineSendInteractiveListMock = vi.hoisted(() =>
   vi.fn(async () => ({ whatsapp_message_id: "fake-list-msg-id" })),
 );
+const engineSendInteractiveButtonsMock = vi.hoisted(() =>
+  vi.fn(async () => ({ whatsapp_message_id: "fake-buttons-msg-id" })),
+);
 
 vi.mock("@/lib/automations/engine", () => ({
   runAutomationsForTrigger: runAutomationsForTriggerMock,
@@ -107,6 +113,9 @@ vi.mock("@/lib/automations/meta-send", () => ({
   engineSendTemplate: vi.fn(),
   engineSendVideo: vi.fn().mockResolvedValue({ whatsapp_message_id: "fake-video-msg-id" }),
   engineSendInteractiveList: engineSendInteractiveListMock,
+  engineSendImage: vi.fn().mockResolvedValue({ whatsapp_message_id: "fake-image-msg-id" }),
+  engineSendInteractiveButtons: engineSendInteractiveButtonsMock,
+  engineSendLocation: vi.fn().mockResolvedValue({ whatsapp_message_id: "fake-location-msg-id" }),
 }));
 
 // Real decrypt() expects the GCM `iv:ct:tag` format — irrelevant to this
@@ -309,6 +318,26 @@ vi.mock("@supabase/supabase-js", () => ({
               const name = filterId === state.secondBusiness.businessId ? state.secondBusiness.name : "Test Shop";
               return Promise.resolve({ data: { name }, error: null }).then(resolve, reject);
             },
+          };
+          return obj;
+        }
+        // Catalog's main-menu categories lookup (src/lib/catalog/catalog-data.ts) —
+        // no seeded categories in these webhook tests, just enough shape
+        // for sendMainMenu's query to resolve instead of throwing.
+        case "product_categories": {
+          const obj: Chainable = {
+            select: () => obj,
+            eq: () => obj,
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: () => obj,
+            upsert: () => obj,
+            then: (resolve, reject) => Promise.resolve({ data: [], error: null }).then(resolve, reject),
           };
           return obj;
         }
@@ -818,12 +847,22 @@ describe("processWebhook — M1-5 lead pipeline (Watnest Demo business only)", (
     state.leadRow = null;
     state.leadUpserts = [];
     state.leadUpdates = [];
+    state.contact.last_demo_sent_at = null;
+    state.contact.language = null;
+    state.contact.bot_paused_until = null;
     engineSendInteractiveListMock.mockClear();
+    engineSendInteractiveButtonsMock.mockClear();
     engineSendTextMock.mockClear();
   });
 
   afterEach(() => {
     delete process.env.DEMO_BUSINESS_ID;
+    // These three are mutated by the repeat-greeting tests below —
+    // reset so they never leak into a later describe block's "fresh
+    // contact" assumptions.
+    state.contact.last_demo_sent_at = null;
+    state.contact.language = null;
+    state.contact.bot_paused_until = null;
   });
 
   it("a plain 'hi' on the Watnest Demo business creates a lead and asks the business-type question", async () => {
@@ -875,6 +914,43 @@ describe("processWebhook — M1-5 lead pipeline (Watnest Demo business only)", (
     expect(engineSendTextMock).toHaveBeenCalledWith(
       expect.objectContaining({ text: expect.stringContaining("Our team will call you shortly") }),
     );
+  });
+
+  it("a repeat greeting within 24h on the demo business skips 'Hi again' and opens the catalog's language picker", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // 1h ago — within throttle
+    state.contact.language = null;
+
+    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_1", "hi"));
+
+    // No plain "Hi again" text, and no re-run of the lead-capture question.
+    expect(engineSendTextMock).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/hi again/i) }));
+    expect(state.leadUpserts).toHaveLength(0);
+    // Language not chosen yet -> catalog's Step 1 buttons, not the main menu list.
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
+  });
+
+  it("a repeat greeting jumps straight to the main menu once a language is already stored", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    state.contact.language = "ta";
+
+    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_2", "hi"));
+
+    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1);
+    expect(engineSendInteractiveButtonsMock).not.toHaveBeenCalled();
+  });
+
+  it("a repeat greeting on a non-demo business still gets the plain 'Hi again' reply, unchanged", async () => {
+    // DEMO_BUSINESS_ID left unset — business-1 is NOT the demo business.
+    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_3", "hi"));
+
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/hi again/i) }));
+    expect(engineSendInteractiveButtonsMock).not.toHaveBeenCalled();
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
   });
 });
 
