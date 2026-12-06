@@ -1,150 +1,443 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import {
-  upsertLeadAndAskBusinessType,
-  handleLeadTypeReply,
-  handleLeadAreaReply,
-} from './lead-capture-webhook'
 
-// Minimal chainable + awaitable fake over a single `leads` row, keyed
-// by contact_id — enough to exercise upsert/select/update without a
-// real Supabase client. `.eq()` returns a thenable that's also
-// chainable, same as the real query builder, so both
-// `.update(x).eq('id', y)` and `.update(x).eq('id', y).eq('stage', z)`
-// work. Anything else throws so an unexpected call fails loudly.
-function makeFakeDb(initialLead: Record<string, unknown> | null = null) {
-  let lead: Record<string, unknown> | null = initialLead ? { id: 'lead-1', stage: 'new', ...initialLead } : null
-  const updates: Record<string, unknown>[] = []
+const startCatalogFlow = vi.hoisted(() => vi.fn().mockResolvedValue({ handled: true }))
+vi.mock('@/lib/catalog/catalog-webhook', () => ({ startCatalogFlow }))
 
-  function eqChain(filters: [string, unknown][], onResolve: (matches: boolean) => void) {
-    const matches = filters.every(([c, v]) => lead && lead[c] === v)
-    return {
-      eq: (col: string, val: unknown) => eqChain([...filters, [col, val]], onResolve),
-      then: (resolve: (v: { data: null; error: null }) => void) => {
-        onResolve(matches)
-        resolve({ data: null, error: null })
-      },
-    }
-  }
+const engineSendText = vi.hoisted(() => vi.fn().mockResolvedValue({ whatsapp_message_id: 'm1' }))
+const engineSendInteractiveButtons = vi.hoisted(() => vi.fn().mockResolvedValue({ whatsapp_message_id: 'm1' }))
+const engineSendInteractiveList = vi.hoisted(() => vi.fn().mockResolvedValue({ whatsapp_message_id: 'm1' }))
+vi.mock('@/lib/automations/meta-send', () => ({ engineSendText, engineSendInteractiveButtons, engineSendInteractiveList }))
 
+const {
+  recordLeadContact,
+  enterProspectFlow,
+  restartProspectFlow,
+  handleProspectReply,
+  handleProspectFreeText,
+  isAwaitingFirstCatalogAction,
+  recordFirstCatalogActionForLead,
+} = await import('./lead-capture-webhook')
+
+/** Minimal fake over `leads` (one row, keyed by contact_id) and
+ *  `contacts` (one row's `language` field) — enough to exercise this
+ *  module's insert/select/update calls without a real Supabase client. */
+function makeFakeDb(initialLead: Record<string, unknown> | null = null, initialContactLanguage: string | null = null) {
+  let lead: Record<string, unknown> | null = initialLead ? { id: 'lead-1', ...initialLead } : null
+  let contactLanguage = initialContactLanguage
+
+  // Single in-memory row per test, filter-blind — good enough at this
+  // module's own level (the real query's exact column filters aren't
+  // what's under test here).
   const from = (table: string) => {
-    if (table !== 'leads') throw new Error(`fake db: unexpected table "${table}"`)
-    return {
-      upsert: (payload: Record<string, unknown>) => ({
+    if (table === 'leads') {
+      return {
         select: () => ({
-          single: async () => {
-            lead = { id: 'lead-1', stage: 'new', ...lead, ...payload }
-            return { data: { id: 'lead-1' }, error: null }
-          },
-        }),
-      }),
-      select: () => ({
-        eq: () => ({
           eq: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: lead, error: null }) }),
             maybeSingle: async () => ({ data: lead, error: null }),
           }),
-          maybeSingle: async () => ({ data: lead, error: null }),
         }),
-      }),
-      update: (payload: Record<string, unknown>) =>
-        eqChain([], (matches) => {
-          if (matches) {
-            updates.push(payload)
-            lead = { ...lead, ...payload }
+        insert: (payload: Record<string, unknown>) => ({
+          select: () => ({
+            single: async () => {
+              lead = { id: 'lead-1', stage: 'new', ...payload }
+              return { data: { id: 'lead-1' }, error: null }
+            },
+          }),
+        }),
+        update: (payload: Record<string, unknown>) => {
+          const apply = async () => {
+            if (lead) lead = { ...lead, ...payload }
+            return { data: null, error: null }
           }
-        }),
+          return { eq: () => ({ eq: apply, then: (resolve: (v: unknown) => void) => apply().then(resolve) }) }
+        },
+      }
     }
+    if (table === 'contacts') {
+      return {
+        update: (payload: Record<string, unknown>) => ({
+          eq: async () => {
+            if ('language' in payload) contactLanguage = payload.language as string | null
+            return { data: null, error: null }
+          },
+        }),
+      }
+    }
+    throw new Error(`fake db: unexpected table "${table}"`)
   }
 
   return {
     db: { from } as unknown as SupabaseClient,
     getLead: () => lead,
-    updates,
+    getContactLanguage: () => contactLanguage,
   }
 }
 
-const baseArgs = {
-  userId: 'user-1',
-  businessId: 'biz-demo',
-  contactId: 'contact-1',
-  conversationId: 'conv-1',
+beforeEach(() => {
+  vi.clearAllMocks()
+})
+
+const baseArgs = { userId: 'user-1', businessId: 'biz-demo', contactId: 'contact-1', conversationId: 'conv-1' }
+function contact(language: 'en' | 'ta' | null = null) {
+  return { opt_in_status: 'yes' as const, language, bot_paused_until: null }
 }
 
-describe('upsertLeadAndAskBusinessType', () => {
-  it('creates the lead and sends the business-type question', async () => {
-    const { db } = makeFakeDb()
-    const sendInteractiveList = vi.fn().mockResolvedValue({ whatsapp_message_id: 'wm-1' })
-    await upsertLeadAndAskBusinessType(
-      { db, ...baseArgs, name: 'Priya', phone: '+919900000000', sourceTag: 'expo' },
-      { sendInteractiveList },
-    )
-    expect(sendInteractiveList).toHaveBeenCalledTimes(1)
-    const call = sendInteractiveList.mock.calls[0][0]
-    expect(call.contactId).toBe('contact-1')
-    expect(call.sections[0].rows.length).toBe(5)
+describe('recordLeadContact', () => {
+  it('creates a new lead at capture_step=awaiting_language', async () => {
+    const { db, getLead } = makeFakeDb(null)
+    await recordLeadContact({ db, ...baseArgs, name: 'Priya', phone: '+9199', sourceTag: 'expo' })
+    expect(getLead()?.capture_step).toBe('awaiting_language')
+    expect(getLead()?.source_tag).toBe('expo')
+    expect(getLead()?.stage).toBe('demo_done')
+  })
+
+  it('backfills name on an existing lead that has none yet, without touching capture_step', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role', name: null })
+    await recordLeadContact({ db, ...baseArgs, name: 'New', phone: '+9199', sourceTag: null })
+    expect(getLead()?.name).toBe('New')
+    expect(getLead()?.capture_step).toBe('awaiting_role')
+  })
+
+  it('never overwrites a name already confirmed/changed via the mandatory-details block', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_demo_or_talk', name: 'Confirmed Name' })
+    await recordLeadContact({ db, ...baseArgs, name: 'WhatsApp Profile Name', phone: '+9199', sourceTag: null })
+    expect(getLead()?.name).toBe('Confirmed Name')
+    expect(getLead()?.phone).toBe('+9199')
   })
 })
 
-describe('handleLeadTypeReply', () => {
-  it('returns handled:false for a reply id that is not a lead-type row', async () => {
-    const { db } = makeFakeDb()
-    const result = await handleLeadTypeReply({ db, ...baseArgs, interactiveReplyId: 'some_other_id' })
-    expect(result.handled).toBe(false)
-  })
-
-  it('returns handled:false when there is no lead awaiting a business type', async () => {
-    const { db } = makeFakeDb(null)
-    const result = await handleLeadTypeReply({ db, ...baseArgs, interactiveReplyId: 'lead_type_dress' })
-    expect(result.handled).toBe(false)
-  })
-
-  it('records the business type and asks the area question', async () => {
-    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type' })
-    const sendText = vi.fn().mockResolvedValue({ whatsapp_message_id: 'wm-2' })
-    const result = await handleLeadTypeReply(
-      { db, ...baseArgs, interactiveReplyId: 'lead_type_grocery' },
-      { sendText },
-    )
+describe('enterProspectFlow — resumes whatever the current step is', () => {
+  it('sends Step 2 language buttons when awaiting_language', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_language' })
+    const result = await enterProspectFlow({ db, ...baseArgs, contact: contact() })
     expect(result.handled).toBe(true)
-    expect(getLead()?.business_type).toBe('grocery')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends Step 4 role buttons when awaiting_role', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+    await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+    expect(engineSendInteractiveButtons).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringMatching(/Are you a/i) }))
+  })
+
+  it('sends Step 5 list when awaiting_business_type, using the stored role', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type', role: 'individual' })
+    await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+    expect(engineSendInteractiveList).toHaveBeenCalledTimes(1)
+    expect(engineSendInteractiveList.mock.calls[0][0].sections[0].rows).toHaveLength(3)
+  })
+
+  it('sends the name-confirm buttons (with the stored name) when awaiting_name_confirm', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_confirm', name: 'Priya' })
+    await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+    expect(engineSendInteractiveButtons).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringContaining('Priya') }))
+  })
+
+  it('resends the name/business-name/area free-text prompts', async () => {
+    for (const step of ['awaiting_name_other', 'awaiting_business_name', 'awaiting_area']) {
+      const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: step })
+      const result = await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+      expect(result.handled).toBe(true)
+    }
+    expect(engineSendText).toHaveBeenCalledTimes(3)
+  })
+
+  it('delegates to the catalog once in_catalog', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'in_catalog' })
+    const result = await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+    expect(startCatalogFlow).toHaveBeenCalledTimes(1)
+    expect(result.handled).toBe(true)
+  })
+
+  it('is a no-op when the contact has no lead at all', async () => {
+    const { db } = makeFakeDb(null)
+    const result = await enterProspectFlow({ db, ...baseArgs, contact: contact() })
+    expect(result.handled).toBe(false)
+  })
+})
+
+describe('handleProspectReply', () => {
+  it('LANG: stores the language, sends the intro line, then Step 4 role buttons (text + ONE interactive, never two)', async () => {
+    const { db, getContactLanguage, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_language' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact(), replyId: 'PF:LANG:ta' })
+    expect(result.handled).toBe(true)
+    expect(getContactLanguage()).toBe('ta')
+    expect(getLead()?.capture_step).toBe('awaiting_role')
+    expect(engineSendText).toHaveBeenCalledTimes(1)
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+    expect(engineSendInteractiveList).not.toHaveBeenCalled()
+  })
+
+  it('ROLE:owner -> Step 5 owner list (5 rows)', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:ROLE:owner' })
+    expect(getLead()?.role).toBe('owner')
+    expect(getLead()?.capture_step).toBe('awaiting_business_type')
+    expect(engineSendInteractiveList.mock.calls[0][0].sections[0].rows).toHaveLength(5)
+  })
+
+  it('ROLE:individual -> Step 5 individual list (3 rows)', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:ROLE:individual' })
+    expect(getLead()?.role).toBe('individual')
+    expect(engineSendInteractiveList.mock.calls[0][0].sections[0].rows).toHaveLength(3)
+  })
+
+  it('ROLE:other skips the list and asks free text directly', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:ROLE:other' })
+    expect(getLead()?.role).toBe('other')
+    expect(getLead()?.capture_step).toBe('awaiting_business_type_other')
+    expect(engineSendText).toHaveBeenCalledTimes(1)
+    expect(engineSendInteractiveList).not.toHaveBeenCalled()
+    expect(engineSendInteractiveButtons).not.toHaveBeenCalled()
+  })
+
+  it('BTYPE:other (picked off the list) also falls back to free text', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type', role: 'owner' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:BTYPE:other' })
+    expect(getLead()?.business_type).toBe('other')
+    expect(getLead()?.capture_step).toBe('awaiting_business_type_other')
+  })
+
+  it('BTYPE:dress with a WhatsApp profile name on file -> name-confirm buttons', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type', role: 'owner', name: 'Priya' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:BTYPE:dress' })
+    expect(getLead()?.business_type).toBe('dress')
+    expect(getLead()?.capture_step).toBe('awaiting_name_confirm')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringContaining('Priya') }))
+  })
+
+  it('BTYPE:dress with no profile name on file -> asks for the name as free text', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type', role: 'owner', name: null })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:BTYPE:dress' })
+    expect(getLead()?.capture_step).toBe('awaiting_name_other')
+    expect(engineSendText).toHaveBeenCalledTimes(1)
+    expect(engineSendInteractiveButtons).not.toHaveBeenCalled()
+  })
+
+  it('NAME:yes (owner) -> asks for the shop/business name', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_confirm', role: 'owner', name: 'Priya' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:NAME:yes' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_business_name')
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/shop or business/i) }))
+  })
+
+  it('NAME:yes (individual) -> skips straight to area, no business-name question', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_confirm', role: 'individual', name: 'Priya' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:NAME:yes' })
     expect(getLead()?.capture_step).toBe('awaiting_area')
-    expect(sendText).toHaveBeenCalledTimes(1)
-    expect(sendText.mock.calls[0][0].text).toMatch(/area/i)
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/area or city/i) }))
   })
 
-  it('does not re-trigger once the lead has already moved past this step', async () => {
-    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_area' })
-    const result = await handleLeadTypeReply({ db, ...baseArgs, interactiveReplyId: 'lead_type_dress' })
+  it('NAME:change -> asks for the name as free text instead of accepting the WhatsApp profile name', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_confirm', role: 'owner', name: 'Priya' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:NAME:change' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_name_other')
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/what should we call you/i) }))
+  })
+
+  it('STEP6:demo -> intro line then starts the catalog', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_demo_or_talk' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:STEP6:demo' })
+    expect(getLead()?.capture_step).toBe('in_catalog')
+    expect(getLead()?.outcome).toBe('see_demo')
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/customer now/i) }))
+    expect(startCatalogFlow).toHaveBeenCalledTimes(1)
+  })
+
+  it('STEP6:talk -> terminal, no catalog', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_demo_or_talk' })
+    await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:STEP6:talk' })
+    expect(getLead()?.capture_step).toBe('done')
+    expect(getLead()?.outcome).toBe('talk_to_us')
+    expect(startCatalogFlow).not.toHaveBeenCalled()
+  })
+
+  it('STEP8:book / pricing / talk each set outcome and capture_step=done', async () => {
+    for (const [replyId, outcome] of [
+      ['PF:STEP8:book', 'book_call'],
+      ['PF:STEP8:pricing', 'pricing'],
+      ['PF:STEP8:talk', 'talk_to_us'],
+    ] as const) {
+      const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_post_catalog_choice' })
+      await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId })
+      expect(getLead()?.outcome).toBe(outcome)
+      expect(getLead()?.capture_step).toBe('done')
+    }
+  })
+
+  it('a reply id for a step the lead is not currently at is ignored', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:STEP6:demo' })
+    expect(result.handled).toBe(false)
+  })
+
+  it('an opted-out contact gets nothing', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_language' })
+    const result = await handleProspectReply({
+      db,
+      ...baseArgs,
+      contact: { opt_in_status: 'no', language: null, bot_paused_until: null },
+      replyId: 'PF:LANG:en',
+    })
+    expect(result.handled).toBe(false)
+    expect(engineSendInteractiveButtons).not.toHaveBeenCalled()
+  })
+
+  it('ignores ids that are not ours', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_language' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact(), replyId: 'CAT:MENU' })
     expect(result.handled).toBe(false)
   })
 })
 
-describe('handleLeadAreaReply', () => {
-  it('returns handled:false when no lead is awaiting an area', async () => {
-    const { db } = makeFakeDb(null)
-    const result = await handleLeadAreaReply({ db, ...baseArgs, text: 'Chennai' })
-    expect(result.handled).toBe(false)
-  })
-
-  it('returns handled:false for an unrelated message once capture is done', async () => {
-    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'done' })
-    const result = await handleLeadAreaReply({ db, ...baseArgs, text: 'thanks' })
-    expect(result.handled).toBe(false)
-  })
-
-  it('records the area and sends the captured-lead reply', async () => {
-    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_area' })
-    const sendText = vi.fn().mockResolvedValue({ whatsapp_message_id: 'wm-3' })
-    const result = await handleLeadAreaReply({ db, ...baseArgs, text: '  Chennai  ' }, { sendText })
+describe('handleProspectFreeText (the "Other" answer)', () => {
+  it('records the free text and moves into the mandatory-details block (name-confirm)', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type_other', name: 'Priya' })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: '  Wedding photography  ' })
     expect(result.handled).toBe(true)
-    expect(getLead()?.area).toBe('Chennai')
-    expect(getLead()?.capture_step).toBe('done')
-    expect(sendText).toHaveBeenCalledTimes(1)
+    expect(getLead()?.business_type_other).toBe('Wedding photography')
+    expect(getLead()?.business_type).toBe('other')
+    expect(getLead()?.capture_step).toBe('awaiting_name_confirm')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores a blank area answer', async () => {
-    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_area' })
-    const result = await handleLeadAreaReply({ db, ...baseArgs, text: '   ' })
+  it('ignores a blank answer', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type_other' })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: '   ' })
+    expect(result.handled).toBe(false)
+  })
+
+  it('is a no-op when the lead is not awaiting this answer', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'something' })
+    expect(result.handled).toBe(false)
+  })
+})
+
+describe('handleProspectFreeText — mandatory details (migration 041)', () => {
+  it('awaiting_name_other: saves the typed name, owner -> asks for business name', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_other', role: 'owner', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'Priya' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.name).toBe('Priya')
+    expect(getLead()?.capture_step).toBe('awaiting_business_name')
+  })
+
+  it('awaiting_name_other: saves the typed name, individual -> skips straight to area', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_other', role: 'individual', reask_count: 0 })
+    await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'Priya' })
+    expect(getLead()?.capture_step).toBe('awaiting_area')
+  })
+
+  it('awaiting_name_other: an unrelated reply ("menu") is re-asked once politely, without saving it as the name', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_other', role: 'owner', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'menu' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_name_other')
+    expect(getLead()?.reask_count).toBe(1)
+    expect(getLead()?.name).not.toBe('menu')
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }))
+  })
+
+  it('awaiting_name_other: a second unrelated-looking reply is accepted as-is rather than looping forever', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_other', role: 'owner', reask_count: 1 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'menu' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_business_name')
+    expect(getLead()?.name).toBe('menu')
+  })
+
+  it('awaiting_business_name: saves the shop name and moves to area', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_name', role: 'owner', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: "Priya's Boutique" })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.business_name).toBe("Priya's Boutique")
+    expect(getLead()?.capture_step).toBe('awaiting_area')
+  })
+
+  it('awaiting_business_name: a blank reply is re-asked once', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_name', role: 'owner', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: '   ' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_business_name')
+    expect(getLead()?.reask_count).toBe(1)
+  })
+
+  it('awaiting_area: saves area and moves to Step 6 (demo-or-talk)', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_area', role: 'individual', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'Coimbatore' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.area).toBe('Coimbatore')
+    expect(getLead()?.capture_step).toBe('awaiting_demo_or_talk')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+  })
+
+  it('awaiting_area: an unrelated reply is re-asked once, in Tamil when that is the contact\'s language', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_area', role: 'individual', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('ta'), text: 'மெனு' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_area')
+    expect(getLead()?.reask_count).toBe(1)
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/மன்னிக்கவும்/) }))
+  })
+})
+
+describe('isAwaitingFirstCatalogAction / recordFirstCatalogActionForLead (Step 8 trigger)', () => {
+  it('is true only at in_catalog, and sends Step 8 buttons once triggered', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'in_catalog' })
+    expect(await isAwaitingFirstCatalogAction(db, 'biz-demo', 'contact-1')).toBe(true)
+
+    await recordFirstCatalogActionForLead({ db, ...baseArgs, contact: contact('en'), action: 'interested' })
+    expect(getLead()?.capture_step).toBe('awaiting_post_catalog_choice')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+  })
+
+  it('is a no-op once past in_catalog (not the first action)', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_post_catalog_choice' })
+    expect(await isAwaitingFirstCatalogAction(db, 'biz-demo', 'contact-1')).toBe(false)
+
+    await recordFirstCatalogActionForLead({ db, ...baseArgs, contact: contact('en'), action: 'interested' })
+    expect(getLead()?.capture_step).toBe('awaiting_post_catalog_choice') // unchanged
+  })
+})
+
+describe('restartProspectFlow ("START")', () => {
+  it('clears contact.language and the lead funnel fields, then resends Step 2', async () => {
+    const { db, getLead, getContactLanguage } = makeFakeDb(
+      {
+        contact_id: 'contact-1',
+        capture_step: 'done',
+        role: 'owner',
+        business_type: 'dress',
+        business_name: "Priya's Boutique",
+        area: 'Coimbatore',
+        outcome: 'see_demo',
+        reask_count: 1,
+      },
+      'ta',
+    )
+    const result = await restartProspectFlow({ db, ...baseArgs, contact: contact('ta') })
+    expect(result.handled).toBe(true)
+    expect(getContactLanguage()).toBeNull()
+    expect(getLead()?.capture_step).toBe('awaiting_language')
+    expect(getLead()?.role).toBeNull()
+    expect(getLead()?.business_type).toBeNull()
+    expect(getLead()?.business_name).toBeNull()
+    expect(getLead()?.area).toBeNull()
+    expect(getLead()?.outcome).toBeNull()
+    expect(getLead()?.reask_count).toBe(0)
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+  })
+
+  it('is a no-op when there is no lead at all', async () => {
+    const { db } = makeFakeDb(null)
+    const result = await restartProspectFlow({ db, ...baseArgs, contact: contact() })
     expect(result.handled).toBe(false)
   })
 })

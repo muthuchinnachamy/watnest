@@ -73,8 +73,17 @@ export interface CatalogDispatchArgs {
   now?: Date
 }
 
+/** The "first catalog action" set the Watnest lead pipeline cares
+ *  about (STATUS.md pending item 1) — deliberately excludes 'hold',
+ *  which is a secondary action off of an existing 'interested' tap,
+ *  not a first touch. */
+export type CatalogLeadTriggerAction = 'interested' | 'ask_details' | 'visit_shop' | 'talk_to_shop'
+
 export interface CatalogResult {
   handled: boolean
+  /** Set only when this dispatch performed one of the four actions
+   *  above — undefined for language/menu/browse steps and for 'hold'. */
+  action?: CatalogLeadTriggerAction
 }
 
 function isBlocked(contact: CatalogContact, now: Date): boolean {
@@ -247,6 +256,7 @@ async function handleProductAction(
   lang: CatalogLanguage,
   action: 'interested' | 'details' | 'visit' | 'hold',
   productId: string,
+  suppressFollowupButtons = false,
 ): Promise<void> {
   const product = await getProductById(args.db, args.businessId, productId)
   if (!product) {
@@ -321,17 +331,26 @@ async function handleProductAction(
     contactId: args.contactId,
     text: buildInterestedReply(lang, productName, coupon.code, validTillSuffix),
   })
-  await engineSendInteractiveButtons({
-    userId: args.userId,
-    conversationId: args.conversationId,
-    contactId: args.contactId,
-    bodyText: lang === 'ta' ? 'இன்னும் ஏதாவது?' : 'Anything else?',
-    buttons: buildInterestedButtons(lang, productId),
-  })
+  if (!suppressFollowupButtons) {
+    await engineSendInteractiveButtons({
+      userId: args.userId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      bodyText: lang === 'ta' ? 'இன்னும் ஏதாவது?' : 'Anything else?',
+      buttons: buildInterestedButtons(lang, productId),
+    })
+  }
 }
 
 export interface HandleCatalogReplyArgs extends CatalogDispatchArgs {
   replyId: string
+  /** Skips the trailing Hold/Main-menu buttons after an "Interested"
+   *  tap. Used by the Watnest prospect flow (lead-capture-webhook.ts)
+   *  when its own step-8 CTA buttons are about to follow immediately
+   *  after this reply — two interactive messages back to back would
+   *  otherwise race for the next tap, the exact bug STATUS.md pending
+   *  item 1 was about. */
+  suppressFollowupButtons?: boolean
 }
 
 /** Handles a tap on a button/list row WE sent (id starts with "CAT:").
@@ -363,11 +382,13 @@ export async function handleCatalogReply(args: HandleCatalogReplyArgs): Promise<
     const key = parts[2]
     if (key === 'visit') {
       await handleVisitShop(args, lang, null)
-    } else if (key === 'talk') {
-      await handleTalkToShop(args, lang)
-    } else {
-      await sendCategoryProducts(args, key, lang, 0)
+      return { handled: true, action: 'visit_shop' }
     }
+    if (key === 'talk') {
+      await handleTalkToShop(args, lang)
+      return { handled: true, action: 'talk_to_shop' }
+    }
+    await sendCategoryProducts(args, key, lang, 0)
     return { handled: true }
   }
 
@@ -384,8 +405,10 @@ export async function handleCatalogReply(args: HandleCatalogReplyArgs): Promise<
     if (!productId || !['interested', 'details', 'visit', 'hold'].includes(action)) {
       return { handled: false }
     }
-    await handleProductAction(args, lang, action, productId)
-    return { handled: true }
+    await handleProductAction(args, lang, action, productId, args.suppressFollowupButtons)
+    const leadAction: CatalogLeadTriggerAction | undefined =
+      action === 'interested' ? 'interested' : action === 'details' ? 'ask_details' : action === 'visit' ? 'visit_shop' : undefined
+    return { handled: true, action: leadAction }
   }
 
   return { handled: false }

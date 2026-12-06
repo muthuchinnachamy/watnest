@@ -23,6 +23,12 @@ import {
 } from '@/components/ui/select';
 import { CreateBusinessDialog } from '@/components/admin/create-business-dialog';
 
+// businesses.type (migration 026) only allows these — leads.business_type
+// (migration 040) can also be 'insurance_agent'/'real_estate_agent' off the
+// prospect flow's "individual" role branch, which don't map to a business
+// type, so the convert-to-business prefill falls back to 'other' for those.
+const VALID_BUSINESS_TYPES = new Set(['dress', 'grocery', 'restaurant', 'builder', 'other']);
+
 type Stage = 'new' | 'called' | 'demo_done' | 'trial_started' | 'paid' | 'lost';
 const STAGES: readonly Stage[] = ['new', 'called', 'demo_done', 'trial_started', 'paid', 'lost'];
 const STAGE_LABEL: Record<Stage, string> = {
@@ -44,8 +50,12 @@ interface Lead {
   id: string;
   name: string | null;
   phone: string;
+  role: 'owner' | 'individual' | 'other' | null;
   business_type: string | null;
+  business_type_other: string | null;
+  business_name: string | null;
   area: string | null;
+  outcome: string | null;
   source_tag: string | null;
   stage: Stage;
   assignee_user_id: string | null;
@@ -55,6 +65,19 @@ interface Lead {
   converted_business_id: string | null;
   created_at: string;
 }
+
+const ROLE_LABEL: Record<'owner' | 'individual' | 'other', string> = {
+  owner: 'Owner',
+  individual: 'Agent/individual',
+  other: 'Other',
+};
+
+const OUTCOME_LABEL: Record<string, string> = {
+  see_demo: 'Saw demo',
+  talk_to_us: 'Wants a call',
+  book_call: 'Booked call',
+  pricing: 'Asked pricing',
+};
 
 /**
  * Platform-admin-only view of Watnest's own sales pipeline (M1-5 item
@@ -139,7 +162,9 @@ export default function AdminLeadsPage() {
           <TableHeader>
             <TableRow>
               <TableHead>Lead</TableHead>
-              <TableHead>Type / Area</TableHead>
+              <TableHead>Role</TableHead>
+              <TableHead>Business / Area</TableHead>
+              <TableHead>Outcome</TableHead>
               <TableHead>Source</TableHead>
               <TableHead>Stage</TableHead>
               <TableHead>Assignee</TableHead>
@@ -155,8 +180,17 @@ export default function AdminLeadsPage() {
                   <div>{lead.name || '—'}</div>
                   <div className="text-xs text-slate-500">{lead.phone}</div>
                 </TableCell>
-                <TableCell className="text-slate-400 capitalize">
-                  {lead.business_type ?? '—'} {lead.area ? `· ${lead.area}` : ''}
+                <TableCell className="text-slate-400">
+                  {lead.role ? ROLE_LABEL[lead.role] : '—'}
+                </TableCell>
+                <TableCell className="text-slate-400">
+                  <div className="capitalize">
+                    {lead.business_name || (lead.business_type === 'other' ? lead.business_type_other : lead.business_type) || '—'}
+                  </div>
+                  {lead.area && <div className="text-xs text-slate-500">{lead.area}</div>}
+                </TableCell>
+                <TableCell className="text-slate-400">
+                  {lead.outcome ? (OUTCOME_LABEL[lead.outcome] ?? lead.outcome) : '—'}
                 </TableCell>
                 <TableCell>
                   {lead.source_tag ? (
@@ -229,7 +263,7 @@ export default function AdminLeadsPage() {
                       initialValues={{
                         ownerName: lead.name ?? '',
                         ownerPhone: lead.phone,
-                        type: lead.business_type ?? 'dress',
+                        type: lead.business_type && VALID_BUSINESS_TYPES.has(lead.business_type) ? lead.business_type : 'other',
                         city: lead.area ?? '',
                         name: lead.name ? `${lead.name}'s shop` : '',
                       }}

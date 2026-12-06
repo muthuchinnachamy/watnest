@@ -19,14 +19,18 @@ import { findQrTagOwner, buildForeignTagReplyText } from '@/lib/contacts/qr-tag-
 import { detectReplyLanguage } from '@/lib/contacts/consent-webhook'
 import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
 import { handleGreetingMessage, recordDemoProspect } from '@/lib/contacts/demo-greeting-webhook'
-import { handleCatalogReply, handleCatalogText, startCatalogFlow } from '@/lib/catalog/catalog-webhook'
+import { handleCatalogReply, handleCatalogText } from '@/lib/catalog/catalog-webhook'
 import { engineSendText } from '@/lib/automations/meta-send'
 import { isDemoBusiness } from '@/lib/leads/demo-business'
-import { isLeadSourceTag, type LeadSourceTag } from '@/lib/leads/lead-capture'
+import { isLeadSourceTag, START_KEYWORD_RE, type LeadSourceTag } from '@/lib/leads/lead-capture'
 import {
-  upsertLeadAndAskBusinessType,
-  handleLeadTypeReply,
-  handleLeadAreaReply,
+  recordLeadContact,
+  enterProspectFlow,
+  restartProspectFlow,
+  handleProspectReply,
+  handleProspectFreeText,
+  isAwaitingFirstCatalogAction,
+  recordFirstCatalogActionForLead,
 } from '@/lib/leads/lead-capture-webhook'
 
 const DEMO_VIDEO_PATH = join(process.cwd(), 'public', 'demo', 'watnest-demo.mp4')
@@ -846,35 +850,16 @@ async function processMessage(
   }
 
   // ============================================================
-  // M1-5 lead pipeline: a tap on the "what kind of business?"
-  // interactive list sent after the demo video. Checked right after
-  // the template-button tap above and before anything else — same
-  // reasoning: a structured reply id, not customer-typed text, must
-  // never be misread as a STOP/opt-in keyword. Only wired on the
+  // Watnest's own guided prospect flow (STATUS.md pending item 1) —
+  // a tap on a button/list row THIS flow sent (id prefixed "PF:"):
+  // language -> role -> business type -> demo-or-talk. Checked right
+  // after the template-button tap above and before anything else —
+  // same reasoning: a structured reply id, not customer-typed text,
+  // must never be misread as a STOP/opt-in keyword. Only wired on the
   // Watnest Demo business number.
   // ============================================================
-  if (isDemoBusiness(config.business_id) && message.type === 'interactive' && interactiveReplyId) {
-    const leadResult = await handleLeadTypeReply({
-      db: supabaseAdmin(),
-      userId,
-      businessId: config.business_id,
-      contactId: contactRecord.id,
-      conversationId: conversation.id,
-      interactiveReplyId,
-    })
-    if (leadResult.handled) return
-    // else: not a lead-type reply id (or no lead awaiting one) — fall through.
-  }
-
-  // ============================================================
-  // Demo catalog flow (docs/phase0/DEMO_CATALOG_FLOW.md) — a tap on
-  // a button/list row the catalog module itself sent (id prefixed
-  // "CAT:"). Checked right after the lead-pipeline's own structured
-  // ids, same reasoning: not customer-typed text, must never be
-  // misread as a STOP/opt-in keyword. Demo business only for now.
-  // ============================================================
-  if (isDemoBusiness(config.business_id) && message.type === 'interactive' && interactiveReplyId?.startsWith('CAT:')) {
-    const catalogResult = await handleCatalogReply({
+  if (isDemoBusiness(config.business_id) && message.type === 'interactive' && interactiveReplyId?.startsWith('PF:')) {
+    const prospectResult = await handleProspectReply({
       db: supabaseAdmin(),
       userId,
       businessId: config.business_id,
@@ -883,7 +868,52 @@ async function processMessage(
       contact: contactRecord,
       replyId: interactiveReplyId,
     })
-    if (catalogResult.handled) return
+    if (prospectResult.handled) return
+    // else: not a reply id for the step the lead is currently at — fall through.
+  }
+
+  // ============================================================
+  // Demo catalog flow (docs/phase0/DEMO_CATALOG_FLOW.md) — a tap on
+  // a button/list row the catalog module itself sent (id prefixed
+  // "CAT:"). Checked right after the prospect flow's own structured
+  // ids, same reasoning: not customer-typed text, must never be
+  // misread as a STOP/opt-in keyword. Demo business only for now.
+  // ============================================================
+  if (isDemoBusiness(config.business_id) && message.type === 'interactive' && interactiveReplyId?.startsWith('CAT:')) {
+    // STATUS.md pending item 1: if this is the prospect's FIRST
+    // catalog action since Step 7 started, Step 8's CTA buttons are
+    // about to follow immediately — suppress the catalog's own
+    // trailing "Interested" buttons so only one interactive message
+    // goes out this turn (never two back to back).
+    const suppressFollowupButtons = await isAwaitingFirstCatalogAction(
+      supabaseAdmin(),
+      config.business_id,
+      contactRecord.id,
+    )
+    const catalogResult = await handleCatalogReply({
+      db: supabaseAdmin(),
+      userId,
+      businessId: config.business_id,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      contact: contactRecord,
+      replyId: interactiveReplyId,
+      suppressFollowupButtons,
+    })
+    if (catalogResult.handled) {
+      if (catalogResult.action) {
+        await recordFirstCatalogActionForLead({
+          db: supabaseAdmin(),
+          userId,
+          businessId: config.business_id,
+          contactId: contactRecord.id,
+          conversationId: conversation.id,
+          contact: contactRecord,
+          action: catalogResult.action,
+        }).catch((err) => console.error('[leads] recordFirstCatalogActionForLead failed:', err))
+      }
+      return
+    }
   }
 
   // ============================================================
@@ -904,28 +934,53 @@ async function processMessage(
   // than load-bearing, but it's what's asked for and it's free.
   // ============================================================
   if (contentText) {
-    // M1-5 lead pipeline: the free-text answer to "Which area are you
-    // in?" — checked first so it's never misread as a STOP/opt-in
-    // keyword or a QR tag. A no-op (handled:false) for every contact
-    // who isn't mid-way through the business-type/area sequence.
-    if (isDemoBusiness(config.business_id)) {
-      const areaResult = await handleLeadAreaReply({
+    // Computed up front (instead of right before the opt_out branch
+    // below, where this used to live) so STOP always wins over the
+    // prospect flow's own structured checks — including while a free-
+    // text step (name/business name/area) is open, which would
+    // otherwise swallow "STOP" as if it were the literal answer.
+    const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
+    const consentClassification = classifyConsentKeyword(contentText, consentSettings.keywords)
+
+    // "START" restarts the whole guided prospect flow from Step 2
+    // (language) — checked first, before anything could misread it as
+    // a STOP/opt-in keyword. Demo business only.
+    if (isDemoBusiness(config.business_id) && consentClassification !== 'opt_out' && START_KEYWORD_RE.test(contentText.trim())) {
+      const restartResult = await restartProspectFlow({
         db: supabaseAdmin(),
         userId,
         businessId: config.business_id,
         contactId: contactRecord.id,
         conversationId: conversation.id,
+        contact: contactRecord,
+      })
+      if (restartResult.handled) return
+    }
+
+    // The guided prospect flow's free-text answer to "what kind of
+    // business or work is it?" (role='other', or 'Other' picked off
+    // the Step 5 list) — checked before MENU so it's never misread as
+    // a keyword. A no-op for every contact not currently awaiting this
+    // specific answer; STOP is excluded explicitly (see above).
+    if (isDemoBusiness(config.business_id) && consentClassification !== 'opt_out') {
+      const freeTextResult = await handleProspectFreeText({
+        db: supabaseAdmin(),
+        userId,
+        businessId: config.business_id,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        contact: contactRecord,
         text: contentText,
       })
-      if (areaResult.handled) return
+      if (freeTextResult.handled) return
     }
 
     // Demo catalog flow: "MENU" / "மெனு" typed at any time jumps back
-    // to Step 1/2, regardless of whatever else the contact was doing.
-    // Checked before STOP/opt-in classification for the same reason
-    // as the area-reply check above — must never be misread as a
-    // keyword. Demo business only for now.
-    if (isDemoBusiness(config.business_id)) {
+    // to Step 1/2 of the catalog itself, regardless of whatever else
+    // the contact was doing. Checked before opt-in classification for
+    // the same reason as the checks above — must never be misread as
+    // a keyword; STOP is excluded explicitly (see above).
+    if (isDemoBusiness(config.business_id) && consentClassification !== 'opt_out') {
       const menuResult = await handleCatalogText({
         db: supabaseAdmin(),
         userId,
@@ -937,12 +992,6 @@ async function processMessage(
       })
       if (menuResult.handled) return
     }
-
-    const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
-    const consentClassification = classifyConsentKeyword(
-      contentText,
-      consentSettings.keywords
-    )
 
     if (consentClassification === 'opt_out') {
       const businessName = await resolveBusinessName(supabaseAdmin(), config)
@@ -1018,7 +1067,7 @@ async function processMessage(
           suppressRepeatText: true,
         })
         if (greetingResult.outcome === 'demo_sent') {
-          await upsertLeadAndAskBusinessType({
+          await recordLeadContact({
             db: supabaseAdmin(),
             userId,
             businessId: config.business_id,
@@ -1030,18 +1079,19 @@ async function processMessage(
           })
         }
         // "demo_sent" (first contact) and "throttled_repeat" (every
-        // later greeting — the video doesn't need to replay) both jump
-        // straight into the catalog: language buttons if the contact
-        // hasn't chosen one yet, else the main menu.
+        // later greeting — the video doesn't need to replay) both
+        // enter/resume the guided prospect flow at whatever step the
+        // lead is currently at (Step 2's language buttons on first
+        // contact; the SAME still-pending step on a repeat "hi").
         if (greetingResult.outcome === 'demo_sent' || greetingResult.outcome === 'throttled_repeat') {
-          await startCatalogFlow({
+          await enterProspectFlow({
             db: supabaseAdmin(),
             userId,
             businessId: config.business_id,
             contactId: contactRecord.id,
             conversationId: conversation.id,
             contact: contactRecord,
-          }).catch((err) => console.error('[catalog] startCatalogFlow after demo video failed:', err))
+          }).catch((err) => console.error('[leads] enterProspectFlow after demo video failed:', err))
         }
         if (greetingResult.handled) return
       }
@@ -1089,7 +1139,7 @@ async function processMessage(
     if (greetingResult.outcome === 'demo_sent' && isDemoBusiness(config.business_id)) {
       // Plain "hi"/"hello" greeting with no QR tag — still a lead for
       // Watnest itself, just with no source tag to record.
-      await upsertLeadAndAskBusinessType({
+      await recordLeadContact({
         db: supabaseAdmin(),
         userId,
         businessId: config.business_id,
@@ -1103,21 +1153,22 @@ async function processMessage(
     // "Existing demo video behaviour stays for the first contact; then
     // continue to Step 1" (DEMO_CATALOG_FLOW.md) — "demo_sent" (first
     // contact) and "throttled_repeat" (every later greeting — no need
-    // to replay the video) both jump straight into the catalog instead
-    // of the generic "Hi again" text. Demo business only — every other
-    // business just gets the plain repeat-greeting reply, unchanged.
+    // to replay the video) both enter/resume the guided prospect flow
+    // instead of the generic "Hi again" text. Demo business only —
+    // every other business just gets the plain repeat-greeting reply,
+    // unchanged.
     if (
       isDemoBusiness(config.business_id) &&
       (greetingResult.outcome === 'demo_sent' || greetingResult.outcome === 'throttled_repeat')
     ) {
-      await startCatalogFlow({
+      await enterProspectFlow({
         db: supabaseAdmin(),
         userId,
         businessId: config.business_id,
         contactId: contactRecord.id,
         conversationId: conversation.id,
         contact: contactRecord,
-      }).catch((err) => console.error('[catalog] startCatalogFlow after demo video failed:', err))
+      }).catch((err) => console.error('[leads] enterProspectFlow after demo video failed:', err))
     }
     if (greetingResult.handled) return
 

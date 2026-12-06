@@ -158,7 +158,7 @@ describe('category -> product cards (Step 3)', () => {
 
 describe('product actions -> enquiries (Step 4)', () => {
   it('Interested creates an "interested" enquiry, issues a coupon, and offers Hold/Menu', async () => {
-    await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:interested:prod-1' })
+    const result = await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:interested:prod-1' })
     expect(createEnquiry).toHaveBeenCalledWith(
       FAKE_DB,
       expect.objectContaining({ action: 'interested', productId: 'prod-1', language: 'en' }),
@@ -166,31 +166,40 @@ describe('product actions -> enquiries (Step 4)', () => {
     expect(issueOrReuseCoupon).toHaveBeenCalledWith(FAKE_DB, 'user-1', 'biz-1', 'contact-1', undefined)
     expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('4821') }))
     expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+    // "Interested" is one of the lead pipeline's four qualifying
+    // first-touch actions (STATUS.md pending item 1).
+    expect(result.action).toBe('interested')
   })
 
-  it('Hold for me creates a "hold" enquiry', async () => {
-    await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:hold:prod-1' })
+  it('Hold for me creates a "hold" enquiry but is NOT a lead-pipeline trigger action', async () => {
+    const result = await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:hold:prod-1' })
     expect(createEnquiry).toHaveBeenCalledWith(FAKE_DB, expect.objectContaining({ action: 'hold', productId: 'prod-1' }))
+    // Deliberately excluded — it's a secondary action off of an
+    // existing "Interested" tap, not a first touch.
+    expect(result.action).toBeUndefined()
   })
 
-  it('Ask details creates an "ask_details" enquiry and pauses the bot for 2 hours', async () => {
-    await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:details:prod-1' })
+  it('Ask details creates an "ask_details" enquiry, pauses the bot for 2 hours, and is a lead-pipeline trigger action', async () => {
+    const result = await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:details:prod-1' })
     expect(createEnquiry).toHaveBeenCalledWith(
       FAKE_DB,
       expect.objectContaining({ action: 'ask_details', productId: 'prod-1', note: PRODUCT.name_en }),
     )
     expect(pauseBotForContact).toHaveBeenCalledWith(FAKE_DB, 'contact-1', 2, undefined)
+    expect(result.action).toBe('ask_details')
   })
 
   it('Visit shop (per-product) creates a "visit_shop" enquiry and sends a location', async () => {
-    await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:visit:prod-1' })
+    const result = await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:ACT:visit:prod-1' })
     expect(createEnquiry).toHaveBeenCalledWith(FAKE_DB, expect.objectContaining({ action: 'visit_shop', productId: 'prod-1' }))
     expect(engineSendLocation).toHaveBeenCalledTimes(1)
+    expect(result.action).toBe('visit_shop')
   })
 
   it('Visit shop (main menu, no product) still creates a "visit_shop" enquiry with productId null', async () => {
-    await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:CAT:visit' })
+    const result = await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:CAT:visit' })
     expect(createEnquiry).toHaveBeenCalledWith(FAKE_DB, expect.objectContaining({ action: 'visit_shop', productId: null }))
+    expect(result.action).toBe('visit_shop')
   })
 
   it('skips the location message when the business has no lat/long set', async () => {
@@ -201,9 +210,10 @@ describe('product actions -> enquiries (Step 4)', () => {
   })
 
   it('Talk to shop creates a "talk_to_shop" enquiry and pauses the bot for 2 hours', async () => {
-    await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:CAT:talk' })
+    const result = await handleCatalogReply({ ...baseArgs(), replyId: 'CAT:CAT:talk' })
     expect(createEnquiry).toHaveBeenCalledWith(FAKE_DB, expect.objectContaining({ action: 'talk_to_shop', productId: null }))
     expect(pauseBotForContact).toHaveBeenCalledWith(FAKE_DB, 'contact-1', 2, undefined)
+    expect(result.action).toBe('talk_to_shop')
   })
 
   it('a missing product degrades to a text fallback instead of throwing', async () => {

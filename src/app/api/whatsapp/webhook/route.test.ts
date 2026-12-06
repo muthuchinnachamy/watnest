@@ -73,6 +73,7 @@ const state = vi.hoisted(() => ({
   leadRow: null as Record<string, unknown> | null,
   leadUpserts: [] as Record<string, unknown>[],
   leadUpdates: [] as Record<string, unknown>[],
+  productEnquiryInserts: [] as Record<string, unknown>[],
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
@@ -86,10 +87,10 @@ const handleButtonTapMock = vi.hoisted(() =>
   vi.fn(async (): Promise<{ handled: boolean; action?: string }> => ({ handled: false })),
 );
 const engineSendInteractiveListMock = vi.hoisted(() =>
-  vi.fn(async () => ({ whatsapp_message_id: "fake-list-msg-id" })),
+  vi.fn(async (..._args: unknown[]) => ({ whatsapp_message_id: "fake-list-msg-id" })),
 );
 const engineSendInteractiveButtonsMock = vi.hoisted(() =>
-  vi.fn(async () => ({ whatsapp_message_id: "fake-buttons-msg-id" })),
+  vi.fn(async (..._args: unknown[]) => ({ whatsapp_message_id: "fake-buttons-msg-id" })),
 );
 
 vi.mock("@/lib/automations/engine", () => ({
@@ -341,6 +342,31 @@ vi.mock("@supabase/supabase-js", () => ({
           };
           return obj;
         }
+        // Catalog enquiry writes (src/lib/catalog/catalog-data.ts's
+        // createEnquiry) — just needs to accept the insert and record
+        // it, so a lead-pipeline test can assert a qualifying catalog
+        // action actually happened without re-testing the catalog
+        // module itself (covered by catalog-webhook.test.ts).
+        case "product_enquiries": {
+          const obj: Chainable = {
+            select: () => obj,
+            eq: () => obj,
+            neq: () => obj,
+            in: () => obj,
+            order: () => obj,
+            limit: () => obj,
+            single: () => obj,
+            maybeSingle: () => obj,
+            update: () => obj,
+            insert: (payload: unknown) => {
+              state.productEnquiryInserts.push(payload as Record<string, unknown>);
+              return obj;
+            },
+            upsert: () => obj,
+            then: (resolve, reject) => Promise.resolve({ data: null, error: null }).then(resolve, reject),
+          };
+          return obj;
+        }
         case "contacts": {
           // Filter-aware: a lookup for the second business's owner
           // (user-2) finds nothing (forcing the insert path, same as
@@ -364,7 +390,14 @@ vi.mock("@supabase/supabase-js", () => ({
             limit: () => obj,
             single: () => obj,
             maybeSingle: () => obj,
-            update: () => obj,
+            update: (payload: unknown) => {
+              // Applied directly to the shared fixture contact — lets
+              // a real update call (e.g. the prospect flow setting/
+              // clearing contacts.language) be observed afterward via
+              // state.contact, same as every other fake table here.
+              Object.assign(state.contact, payload as Record<string, unknown>);
+              return obj;
+            },
             insert: (payload: unknown) => {
               didInsert = true;
               insertPayload = payload as Record<string, unknown>;
@@ -621,7 +654,10 @@ vi.mock("@supabase/supabase-js", () => ({
               updatePayload = payload as Record<string, unknown>;
               return obj;
             },
-            insert: () => obj,
+            insert: (payload: unknown) => {
+              upsertPayload = payload as Record<string, unknown>;
+              return obj;
+            },
             upsert: (payload: unknown) => {
               upsertPayload = payload as Record<string, unknown>;
               return obj;
@@ -840,16 +876,18 @@ function makeInteractiveReplyPayload(messageId: string, replyId: string, title =
   };
 }
 
-describe("processWebhook — M1-5 lead pipeline (Watnest Demo business only)", () => {
+describe("processWebhook — Watnest guided prospect flow (demo business only, STATUS.md pending item 1)", () => {
   beforeEach(() => {
     state.messageIdSeen.clear();
     state.couponInsertCount = 0;
     state.leadRow = null;
     state.leadUpserts = [];
     state.leadUpdates = [];
+    state.productEnquiryInserts = [];
     state.contact.last_demo_sent_at = null;
     state.contact.language = null;
     state.contact.bot_paused_until = null;
+    state.contact.opt_in_status = "pending";
     engineSendInteractiveListMock.mockClear();
     engineSendInteractiveButtonsMock.mockClear();
     engineSendTextMock.mockClear();
@@ -857,98 +895,325 @@ describe("processWebhook — M1-5 lead pipeline (Watnest Demo business only)", (
 
   afterEach(() => {
     delete process.env.DEMO_BUSINESS_ID;
-    // These three are mutated by the repeat-greeting tests below —
-    // reset so they never leak into a later describe block's "fresh
-    // contact" assumptions.
     state.contact.last_demo_sent_at = null;
     state.contact.language = null;
     state.contact.bot_paused_until = null;
+    state.contact.opt_in_status = "pending";
   });
 
-  it("a plain 'hi' on the Watnest Demo business creates a lead and asks the business-type question", async () => {
+  it("plain 'hi' creates a lead at capture_step=awaiting_language and sends ONLY Step 2's language buttons", async () => {
     process.env.DEMO_BUSINESS_ID = "business-1";
-    await processWebhook(makeWebhookPayload("wamid.LEAD_HI_1", "hi"));
+    await processWebhook(makeWebhookPayload("wamid.HI_1", "hi"));
 
     expect(state.leadUpserts).toHaveLength(1);
-    expect(state.leadUpserts[0]).toMatchObject({ source_tag: null, capture_step: "awaiting_business_type" });
-    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("the same greeting on a non-demo business never touches the leads table", async () => {
-    // DEMO_BUSINESS_ID left unset — business-1 is NOT the demo business.
-    await processWebhook(makeWebhookPayload("wamid.LEAD_HI_2", "hello"));
-
-    expect(state.leadUpserts).toHaveLength(0);
-    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
-  });
-
-  it("OFFERS #expo on the Watnest Demo business routes to the lead flow, not the coupon flow", async () => {
-    process.env.DEMO_BUSINESS_ID = "business-1";
-    await processWebhook(makeWebhookPayload("wamid.LEAD_EXPO_1", "OFFERS #expo"));
-
-    expect(state.couponInsertCount).toBe(0);
-    expect(state.leadUpserts).toHaveLength(1);
-    expect(state.leadUpserts[0]).toMatchObject({ source_tag: "expo" });
-    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("tapping the business-type list records the type and asks for the area", async () => {
-    process.env.DEMO_BUSINESS_ID = "business-1";
-    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_business_type" };
-
-    await processWebhook(makeInteractiveReplyPayload("wamid.LEAD_TYPE_1", "lead_type_dress", "Dress"));
-
-    expect(state.leadUpdates).toContainEqual(
-      expect.objectContaining({ business_type: "dress", capture_step: "awaiting_area" }),
-    );
-    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/area/i) }));
-  });
-
-  it("a free-text area answer records it and sends the captured-lead reply", async () => {
-    process.env.DEMO_BUSINESS_ID = "business-1";
-    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_area" };
-
-    await processWebhook(makeWebhookPayload("wamid.LEAD_AREA_1", "Chennai"));
-
-    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ area: "Chennai", capture_step: "done" }));
-    expect(engineSendTextMock).toHaveBeenCalledWith(
-      expect.objectContaining({ text: expect.stringContaining("Our team will call you shortly") }),
-    );
-  });
-
-  it("a repeat greeting within 24h on the demo business skips 'Hi again' and opens the catalog's language picker", async () => {
-    process.env.DEMO_BUSINESS_ID = "business-1";
-    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // 1h ago — within throttle
-    state.contact.language = null;
-
-    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_1", "hi"));
-
-    // No plain "Hi again" text, and no re-run of the lead-capture question.
-    expect(engineSendTextMock).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/hi again/i) }));
-    expect(state.leadUpserts).toHaveLength(0);
-    // Language not chosen yet -> catalog's Step 1 buttons, not the main menu list.
+    expect(state.leadUpserts[0]).toMatchObject({ source_tag: null, capture_step: "awaiting_language" });
+    // Never two interactive prompts: just the one language-buttons send.
     expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
     expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
   });
 
-  it("a repeat greeting jumps straight to the main menu once a language is already stored", async () => {
+  it("the same greeting on a non-demo business never touches the leads table", async () => {
+    // DEMO_BUSINESS_ID left unset — business-1 is NOT the demo business.
+    await processWebhook(makeWebhookPayload("wamid.HI_2", "hello"));
+    expect(state.leadUpserts).toHaveLength(0);
+  });
+
+  it("OFFERS #demo routes to the prospect flow, not the coupon flow, and sends only Step 2", async () => {
     process.env.DEMO_BUSINESS_ID = "business-1";
-    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    state.contact.language = "ta";
+    await processWebhook(makeWebhookPayload("wamid.OFFERS_DEMO_1", "OFFERS #demo"));
 
-    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_2", "hi"));
+    expect(state.couponInsertCount).toBe(0);
+    expect(state.leadUpserts).toHaveLength(1);
+    expect(state.leadUpserts[0]).toMatchObject({ source_tag: "demo", capture_step: "awaiting_language" });
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
+  });
 
-    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1);
-    expect(engineSendInteractiveButtonsMock).not.toHaveBeenCalled();
+  it("a repeat 'hi' within 24h resumes at whatever step the lead is currently at, instead of restarting", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // within throttle
+    state.contact.language = "en";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role" };
+
+    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_1", "hi"));
+
+    expect(engineSendTextMock).not.toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/hi again/i) }));
+    // Resumes Step 4 (role buttons) — not Step 2 again, not the catalog.
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringMatching(/Are you a/i) }));
   });
 
   it("a repeat greeting on a non-demo business still gets the plain 'Hi again' reply, unchanged", async () => {
-    // DEMO_BUSINESS_ID left unset — business-1 is NOT the demo business.
     state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-
-    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_3", "hi"));
-
+    await processWebhook(makeWebhookPayload("wamid.REPEAT_HI_2", "hi"));
     expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/hi again/i) }));
+  });
+
+  it("PF:LANG:en stores the language and sends the intro line + Step 4 role buttons (never two interactive prompts)", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_language" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_LANG_1", "PF:LANG:en", "English"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_role" }));
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
+  });
+
+  it("Step 4 branch: ROLE:owner -> Step 5 owner list (5 rows)", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_ROLE_OWNER", "PF:ROLE:owner", "Business owner"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ role: "owner", capture_step: "awaiting_business_type" }));
+    expect((engineSendInteractiveListMock.mock.calls[0][0] as { sections: { rows: unknown[] }[] }).sections[0].rows).toHaveLength(5);
+  });
+
+  it("Step 4 branch: ROLE:individual -> Step 5 individual list (3 rows)", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_ROLE_IND", "PF:ROLE:individual", "Agent or individual"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ role: "individual", capture_step: "awaiting_business_type" }));
+    expect((engineSendInteractiveListMock.mock.calls[0][0] as { sections: { rows: unknown[] }[] }).sections[0].rows).toHaveLength(3);
+  });
+
+  it("Step 4 branch: ROLE:other skips the list entirely and asks free text directly", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_ROLE_OTHER", "PF:ROLE:other", "Other"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ role: "other", capture_step: "awaiting_business_type_other" }));
+    expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
+    expect(engineSendInteractiveButtonsMock).not.toHaveBeenCalled();
+  });
+
+  it("BTYPE:dress -> mandatory-details name-confirm step (migration 041), not Step 6 yet", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_business_type",
+      role: "owner",
+      name: "Priya",
+    };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_BTYPE_1", "PF:BTYPE:dress", "Dress / Textile"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ business_type: "dress" }));
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_name_confirm" }));
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringContaining("Priya") }));
+  });
+
+  it('"Other" free text (after ROLE:other or BTYPE:other) records the answer and moves into the mandatory-details block', async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_business_type_other",
+      name: "Priya",
+    };
+
+    await processWebhook(makeWebhookPayload("wamid.PF_OTHER_1", "Wedding photography"));
+
+    expect(state.leadUpdates).toContainEqual(
+      expect.objectContaining({ business_type: "other", business_type_other: "Wedding photography" }),
+    );
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_name_confirm" }));
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("PF:NAME:yes (owner) asks for the shop/business name", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_name_confirm",
+      role: "owner",
+      name: "Priya",
+    };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_NAME_YES_OWNER", "PF:NAME:yes", "Yes, that's me"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_business_name" }));
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/shop or business/i) }));
+  });
+
+  it("PF:NAME:yes (individual) skips the business-name question and asks for area", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_name_confirm",
+      role: "individual",
+      name: "Priya",
+    };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_NAME_YES_IND", "PF:NAME:yes", "Yes, that's me"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_area" }));
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/area or city/i) }));
+  });
+
+  it('PF:NAME:change asks for the name as free text instead of keeping the WhatsApp profile name', async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_name_confirm",
+      role: "owner",
+      name: "Priya",
+    };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_NAME_CHANGE", "PF:NAME:change", "Change"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_name_other" }));
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/what should we call you/i) }));
+  });
+
+  it("the changed name is saved as free text, owner branch then asks for the business name", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_name_other",
+      role: "owner",
+      reask_count: 0,
+    };
+
+    await processWebhook(makeWebhookPayload("wamid.PF_NAME_TYPED", "Muthu"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ name: "Muthu" }));
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_business_name" }));
+  });
+
+  it('an unrelated reply ("menu") while awaiting the business name is re-asked once, not saved as the answer', async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_business_name",
+      role: "owner",
+      reask_count: 0,
+    };
+
+    await processWebhook(makeWebhookPayload("wamid.PF_BNAME_MENU", "menu"));
+
+    expect(state.leadRow?.capture_step).toBe("awaiting_business_name");
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ reask_count: 1 }));
+    expect(state.leadRow?.business_name).toBeUndefined();
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }));
+  });
+
+  it("the business name is saved and the flow moves to area, then area moves to Step 6", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "awaiting_business_name",
+      role: "owner",
+      reask_count: 0,
+    };
+
+    await processWebhook(makeWebhookPayload("wamid.PF_BNAME_1", "Priya's Boutique"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ business_name: "Priya's Boutique", capture_step: "awaiting_area" }));
+
+    state.leadUpdates = [];
+    await processWebhook(makeWebhookPayload("wamid.PF_AREA_1", "Coimbatore"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ area: "Coimbatore", capture_step: "awaiting_demo_or_talk" }));
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringMatching(/in action/i) }));
+  });
+
+  it("STEP6:demo sends the catalog intro line then starts the catalog (text + ONE interactive)", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.contact.language = "en";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_demo_or_talk" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_STEP6_DEMO", "PF:STEP6:demo", "See a demo"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ outcome: "see_demo", capture_step: "in_catalog" }));
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/customer now/i) }));
+    expect(engineSendInteractiveListMock).toHaveBeenCalledTimes(1); // the catalog's own main menu
+  });
+
+  it("STEP6:talk is terminal — no catalog entry", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_demo_or_talk" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.PF_STEP6_TALK", "PF:STEP6:talk", "Talk to us"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ outcome: "talk_to_us", capture_step: "done" }));
+    expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
+  });
+
+  it("the prospect's first catalog action (while in_catalog) triggers Step 8's CTA buttons", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "in_catalog" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.CAT_TALK_1", "CAT:CAT:talk", "Talk to shop"));
+
+    expect(state.productEnquiryInserts).toContainEqual(expect.objectContaining({ action: "talk_to_shop" }));
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_post_catalog_choice" }));
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringMatching(/next step/i) }));
+  });
+
+  it("a catalog action once past in_catalog does NOT re-trigger Step 8", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "done" };
+
+    await processWebhook(makeInteractiveReplyPayload("wamid.CAT_TALK_2", "CAT:CAT:talk", "Talk to shop"));
+
+    expect(state.leadUpdates).not.toContainEqual(expect.objectContaining({ capture_step: "awaiting_post_catalog_choice" }));
+  });
+
+  it.each([
+    ["PF:STEP8:book", "book_call"],
+    ["PF:STEP8:pricing", "pricing"],
+    ["PF:STEP8:talk", "talk_to_us"],
+  ])("STEP8 choice %s records outcome=%s and ends the flow", async (replyId, outcome) => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_post_catalog_choice" };
+
+    await processWebhook(makeInteractiveReplyPayload(`wamid.PF_STEP8_${outcome}`, replyId, "choice"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ outcome, capture_step: "done" }));
+  });
+
+  it('"START" restarts the whole flow: clears language + the lead\'s funnel fields, resends Step 2', async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.contact.language = "ta";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "done",
+      role: "owner",
+      business_type: "dress",
+      outcome: "see_demo",
+    };
+
+    await processWebhook(makeWebhookPayload("wamid.START_1", "START"));
+
+    expect(state.contact.language).toBeNull();
+    expect(state.leadUpdates).toContainEqual(
+      expect.objectContaining({ capture_step: "awaiting_language", role: null, business_type: null, outcome: null }),
+    );
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("STOP still wins over the prospect flow — an opted-out contact's reply goes nowhere", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role" };
+
+    await processWebhook(makeWebhookPayload("wamid.STOP_PF_1", "STOP"));
+
+    expect(state.contact.opt_in_status).toBe("no");
+    expect(state.leadUpdates).toHaveLength(0);
     expect(engineSendInteractiveButtonsMock).not.toHaveBeenCalled();
     expect(engineSendInteractiveListMock).not.toHaveBeenCalled();
   });
