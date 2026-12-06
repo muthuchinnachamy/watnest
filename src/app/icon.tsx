@@ -1,9 +1,9 @@
 import { ImageResponse } from "next/og";
 
-// Replaces the default Next.js favicon with the brand mark — Hostinger
-// violet rounded square + white chat-square glyph — matching the
-// sidebar logo in `src/components/layout/sidebar.tsx`. Next.js renders
-// this at build time and auto-injects <link rel="icon"> into <head>.
+// Renders the Watnest brand mark (Logo/watnest-logo.svg) as the
+// favicon — matching the sidebar logo in
+// `src/components/layout/sidebar.tsx`. Next.js renders this at build
+// time and auto-injects <link rel="icon"> into <head>.
 //
 // This route takes precedence over src/app/favicon.ico, which is the
 // Next.js default and can stay on disk harmlessly (or be removed).
@@ -15,30 +15,27 @@ export const contentType = "image/png";
 export default function Icon() {
   return new ImageResponse(
     (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "#7c3aed", // primary (Hostinger-aligned purple)
-          borderRadius: 6,
-        }}
+      <svg
+        width="32"
+        height="32"
+        viewBox="0 0 64 64"
+        xmlns="http://www.w3.org/2000/svg"
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
+        <rect width="64" height="64" rx="16" fill="#6347AE" />
+        <path
+          d="M32 10c11 0 20 7.6 20 17s-9 17-20 17c-2.3 0-4.5-.3-6.5-.9L16 47l2.6-8C14.5 35.9 12 31.7 12 27c0-9.4 9-17 20-17z"
+          fill="#fff"
+        />
+        <path
+          d="M21 20.5 26.5 34 32 24.5 37.5 34 43 20.5"
           fill="none"
-          stroke="#ffffff"
-          strokeWidth="2.5"
+          stroke="#22C55E"
+          strokeWidth="5"
           strokeLinecap="round"
           strokeLinejoin="round"
-        >
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
-      </div>
+        />
+        <circle cx="49" cy="14" r="5" fill="#2BADFF" />
+      </svg>
     ),
     { ...size },
   );

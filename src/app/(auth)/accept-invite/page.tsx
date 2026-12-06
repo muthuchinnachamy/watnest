@@ -13,7 +13,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { MessageSquare, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 /**
  * Landing page for a Supabase invite-email link (owner/staff invite,
@@ -162,9 +162,8 @@ function AcceptInviteForm() {
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
       <Card className="w-full max-w-md border-slate-800 bg-slate-900">
         <CardHeader className="items-center text-center">
-          <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-            <MessageSquare className="h-6 w-6 text-primary" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/watnest-logo.svg" alt="Watnest" className="mb-2 h-12 w-12 rounded-xl" />
           <CardTitle className="text-xl text-white">
             {session.status === "checking" ? "Finding your invite…" : "Set your password"}
           </CardTitle>
