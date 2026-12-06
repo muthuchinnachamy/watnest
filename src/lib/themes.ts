@@ -44,8 +44,8 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   {
     id: "violet",
     name: "Violet",
-    tagline: "The default — confident, slightly playful.",
-    swatch: "oklch(0.526 0.247 293)",
+    tagline: "The default — matches the Watnest logo.",
+    swatch: "oklch(0.483 0.157 292)",
   },
   {
     id: "emerald",

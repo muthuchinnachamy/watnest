@@ -27,6 +27,10 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -77,11 +81,14 @@ html[data-theme="violet"] {
   --card-foreground: oklch(0.985 0 0);
   --popover: oklch(0.18 0.01 260);
   --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.526 0.247 293);
+  /* Matches the Watnest logo mark's purple (#6347AE) exactly —
+     oklch(0.483 0.157 292), hue 292 vs. the old oklch(0.526 0.247 293):
+     same violet hue, but darker and far less saturated. */
+  --primary: oklch(0.483 0.157 292);
   --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.6 0.22 293);
-  --primary-soft: oklch(0.526 0.247 293 / 0.12);
-  --primary-soft-2: oklch(0.526 0.247 293 / 0.2);
+  --primary-hover: oklch(0.557 0.13 292);
+  --primary-soft: oklch(0.483 0.157 292 / 0.12);
+  --primary-soft-2: oklch(0.483 0.157 292 / 0.2);
   --secondary: oklch(0.22 0.01 260);
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.22 0.01 260);
@@ -89,10 +96,24 @@ html[data-theme="violet"] {
   --accent: oklch(0.22 0.01 260);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Brand status colors — matches the Watnest logo's green (#22C55E)
+     and sky blue (#2BADFF) exactly, same across every theme (like
+     --destructive above): a success/info badge should always read as
+     the logo's colors, regardless of which accent theme is active. */
+  --success: oklch(0.723 0.192 150);
+  --success-foreground: oklch(0.18 0.03 150);
+  --success-hover: oklch(0.78 0.17 150);
+  --success-soft: oklch(0.723 0.192 150 / 0.12);
+  --success-soft-2: oklch(0.723 0.192 150 / 0.2);
+  --info: oklch(0.718 0.16 243);
+  --info-foreground: oklch(0.18 0.03 243);
+  --info-hover: oklch(0.77 0.14 243);
+  --info-soft: oklch(0.718 0.16 243 / 0.12);
+  --info-soft-2: oklch(0.718 0.16 243 / 0.2);
   --border: oklch(0.28 0.01 260);
   --input: oklch(0.28 0.01 260);
-  --ring: oklch(0.526 0.247 293);
-  --chart-1: oklch(0.526 0.247 293);
+  --ring: oklch(0.483 0.157 292);
+  --chart-1: oklch(0.483 0.157 292);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
@@ -100,12 +121,12 @@ html[data-theme="violet"] {
   --radius: 0.625rem;
   --sidebar: oklch(0.16 0.01 260);
   --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.526 0.247 293);
+  --sidebar-primary: oklch(0.483 0.157 292);
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.22 0.01 260);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(0.28 0.01 260);
-  --sidebar-ring: oklch(0.526 0.247 293);
+  --sidebar-ring: oklch(0.483 0.157 292);
 }
 
 html[data-theme="emerald"] {
@@ -127,6 +148,20 @@ html[data-theme="emerald"] {
   --accent: oklch(0.225 0.01 200);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Brand status colors — matches the Watnest logo's green (#22C55E)
+     and sky blue (#2BADFF) exactly, same across every theme (like
+     --destructive above): a success/info badge should always read as
+     the logo's colors, regardless of which accent theme is active. */
+  --success: oklch(0.723 0.192 150);
+  --success-foreground: oklch(0.18 0.03 150);
+  --success-hover: oklch(0.78 0.17 150);
+  --success-soft: oklch(0.723 0.192 150 / 0.12);
+  --success-soft-2: oklch(0.723 0.192 150 / 0.2);
+  --info: oklch(0.718 0.16 243);
+  --info-foreground: oklch(0.18 0.03 243);
+  --info-hover: oklch(0.77 0.14 243);
+  --info-soft: oklch(0.718 0.16 243 / 0.12);
+  --info-soft-2: oklch(0.718 0.16 243 / 0.2);
   --border: oklch(0.285 0.01 200);
   --input: oklch(0.285 0.01 200);
   --ring: oklch(0.62 0.16 162);
@@ -164,6 +199,20 @@ html[data-theme="cobalt"] {
   --accent: oklch(0.22 0.015 252);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Brand status colors — matches the Watnest logo's green (#22C55E)
+     and sky blue (#2BADFF) exactly, same across every theme (like
+     --destructive above): a success/info badge should always read as
+     the logo's colors, regardless of which accent theme is active. */
+  --success: oklch(0.723 0.192 150);
+  --success-foreground: oklch(0.18 0.03 150);
+  --success-hover: oklch(0.78 0.17 150);
+  --success-soft: oklch(0.723 0.192 150 / 0.12);
+  --success-soft-2: oklch(0.723 0.192 150 / 0.2);
+  --info: oklch(0.718 0.16 243);
+  --info-foreground: oklch(0.18 0.03 243);
+  --info-hover: oklch(0.77 0.14 243);
+  --info-soft: oklch(0.718 0.16 243 / 0.12);
+  --info-soft-2: oklch(0.718 0.16 243 / 0.2);
   --border: oklch(0.28 0.015 252);
   --input: oklch(0.28 0.015 252);
   --ring: oklch(0.585 0.2 254);
@@ -201,6 +250,20 @@ html[data-theme="amber"] {
   --accent: oklch(0.225 0.012 60);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Brand status colors — matches the Watnest logo's green (#22C55E)
+     and sky blue (#2BADFF) exactly, same across every theme (like
+     --destructive above): a success/info badge should always read as
+     the logo's colors, regardless of which accent theme is active. */
+  --success: oklch(0.723 0.192 150);
+  --success-foreground: oklch(0.18 0.03 150);
+  --success-hover: oklch(0.78 0.17 150);
+  --success-soft: oklch(0.723 0.192 150 / 0.12);
+  --success-soft-2: oklch(0.723 0.192 150 / 0.2);
+  --info: oklch(0.718 0.16 243);
+  --info-foreground: oklch(0.18 0.03 243);
+  --info-hover: oklch(0.77 0.14 243);
+  --info-soft: oklch(0.718 0.16 243 / 0.12);
+  --info-soft-2: oklch(0.718 0.16 243 / 0.2);
   --border: oklch(0.285 0.012 60);
   --input: oklch(0.285 0.012 60);
   --ring: oklch(0.745 0.16 65);
@@ -238,6 +301,20 @@ html[data-theme="rose"] {
   --accent: oklch(0.22 0.012 15);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Brand status colors — matches the Watnest logo's green (#22C55E)
+     and sky blue (#2BADFF) exactly, same across every theme (like
+     --destructive above): a success/info badge should always read as
+     the logo's colors, regardless of which accent theme is active. */
+  --success: oklch(0.723 0.192 150);
+  --success-foreground: oklch(0.18 0.03 150);
+  --success-hover: oklch(0.78 0.17 150);
+  --success-soft: oklch(0.723 0.192 150 / 0.12);
+  --success-soft-2: oklch(0.723 0.192 150 / 0.2);
+  --info: oklch(0.718 0.16 243);
+  --info-foreground: oklch(0.18 0.03 243);
+  --info-hover: oklch(0.77 0.14 243);
+  --info-soft: oklch(0.718 0.16 243 / 0.12);
+  --info-soft-2: oklch(0.718 0.16 243 / 0.2);
   --border: oklch(0.28 0.012 15);
   --input: oklch(0.28 0.012 15);
   --ring: oklch(0.645 0.22 16);
