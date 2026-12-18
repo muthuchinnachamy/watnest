@@ -154,6 +154,13 @@ export interface Message {
    * cue (renders with a "↩ button reply" affordance).
    */
   interactive_reply_id?: string;
+  /**
+   * Only set on an OUTBOUND interactive message (sender_type='bot') —
+   * the button/list-row labels it offered, for rendering as read-only
+   * chips (migration 043). NULL for an inbound tap, which has no
+   * options of its own to show (interactive_reply_id covers that).
+   */
+  interactive_options?: string[] | null;
   /** Meta's error detail on a 'failed' status — migration 025. */
   error_code?: string | null;
   error_title?: string | null;
@@ -234,6 +241,8 @@ export interface MessageTemplate {
   footer_text?: string;
   buttons?: Record<string, unknown>[];
   status?: 'Draft' | 'Pending' | 'Approved' | 'Rejected';
+  meta_template_id?: string | null;
+  rejection_reason?: string | null;
   created_at: string;
 }
 

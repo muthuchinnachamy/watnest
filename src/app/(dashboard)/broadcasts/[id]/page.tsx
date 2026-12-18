@@ -352,7 +352,7 @@ export default function BroadcastDetailPage() {
             variant="outline"
             size="icon"
             onClick={() => router.push('/broadcasts')}
-            className="border-slate-700"
+            className="size-10 border-slate-700 sm:size-8"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>

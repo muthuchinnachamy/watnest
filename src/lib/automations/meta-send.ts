@@ -315,12 +315,22 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         : input.kind === 'interactive_buttons'
           ? input.headerImageUrl ?? null
           : null
+  // What we offered, for the inbox to render as read-only chips
+  // (migration 043) — distinct from interactive_reply_id, which is
+  // only ever set by the webhook on the customer's tap.
+  const interactive_options =
+    input.kind === 'interactive_buttons'
+      ? input.buttons.map((b) => b.title)
+      : input.kind === 'interactive_list'
+        ? input.sections.flatMap((s) => s.rows.map((r) => r.title))
+        : null
 
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: input.conversationId,
     sender_type: 'bot',
     content_type,
     content_text,
+    interactive_options,
     media_url,
     template_name,
     message_id: waMessageId,

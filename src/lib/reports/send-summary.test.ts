@@ -18,7 +18,7 @@ vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTemplateMessage: (...args: unknown[]) => state.sendTemplateMessage(...args),
 }))
 
-import { sendResultsSummary } from './send-summary'
+import { sendResultsSummary, runReportsCron } from './send-summary'
 
 // ============================================================
 // Fake Supabase client supporting insert (with a report_runs unique-
@@ -41,6 +41,10 @@ function makeFakeDb(tables: Record<string, Row[]>) {
       },
       in: (col: string, vals: unknown[]) => {
         filters.push((r) => vals.includes(r[col]))
+        return builder
+      },
+      neq: (col: string, val: unknown) => {
+        filters.push((r) => r[col] !== val)
         return builder
       },
       gte: (col: string, val: string) => {
@@ -214,5 +218,35 @@ describe('sendResultsSummary', () => {
     // the point here is neither is blocked by the other's claim row.
     expect(outcome.status).toBe('skipped')
     expect(outcome).not.toEqual({ status: 'skipped', reason: 'already_run' })
+  })
+})
+
+describe('runReportsCron', () => {
+  beforeEach(() => {
+    state.senderBusinessId = 'sender-biz-1'
+  })
+
+  it('does nothing on a day that is neither the 1st of the month nor a Monday (IST)', async () => {
+    const db = makeFakeDb(baseTables({ businesses: [{ id: BIZ, plan: 'starter', status: 'active', trial_ends_at: null }] }))
+    // 2026-06-16 is a Tuesday — not the 1st, not a Monday.
+    const result = await runReportsCron(db, new Date('2026-06-16T00:00:00Z'))
+    expect(result).toEqual({ ran: false })
+  })
+
+  it('runs the monthly job on the 1st (IST) for a starter business, skipping weekly (needs growth+)', async () => {
+    const db = makeFakeDb(baseTables({ businesses: [{ id: BIZ, plan: 'starter', status: 'active', trial_ends_at: null }] }))
+    // 2026-07-01 00:00 UTC is already the 1st in IST (+5:30).
+    const result = await runReportsCron(db, new Date('2026-07-01T00:00:00Z'))
+    expect(result.ran).toBe(true)
+    expect(result).toHaveProperty('monthly')
+    expect(result).not.toHaveProperty('weekly')
+  })
+
+  it('excludes a paused business from either run', async () => {
+    const db = makeFakeDb(
+      baseTables({ businesses: [{ id: BIZ, plan: 'pro', status: 'paused', trial_ends_at: null }] }),
+    )
+    const result = (await runReportsCron(db, new Date('2026-07-01T00:00:00Z'))) as { monthly: { sent: number; skipped: number; failed: number } }
+    expect(result.monthly).toEqual({ sent: 0, skipped: 0, failed: 0 })
   })
 })

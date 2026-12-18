@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isConnectedStatus } from '@/lib/whatsapp/account-resolver'
 
 export interface OnboardingChecklistItem {
   key: 'number_connected' | 'templates_approved' | 'opt_ins_50' | 'first_broadcast' | 'offer_set' | 'qr_downloaded'
@@ -73,7 +74,7 @@ export async function loadOnboardingChecklistSignals(
   ])
 
   return {
-    numberConnected: (account as { status: string } | null)?.status === 'connected',
+    numberConnected: isConnectedStatus((account as { status: string } | null)?.status),
     approvedTemplateCount: approvedTemplateCount ?? 0,
     optInCount: optInCount ?? 0,
     broadcastCount: broadcastCount ?? 0,

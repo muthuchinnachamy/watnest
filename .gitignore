@@ -39,8 +39,12 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local backups (secrets + Meta account snapshots — never commit)
+/backups/
+
 # supabase CLI local tooling cache
 supabase/.temp/
+supabase/.branches/
 
 # typescript
 *.tsbuildinfo

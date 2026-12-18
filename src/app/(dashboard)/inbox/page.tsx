@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { hasConnectedWhatsAppAccount } from "@/lib/whatsapp/account-resolver";
 import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
@@ -132,16 +133,12 @@ export default function InboxPage() {
 
       if (!user) return;
 
-      // Phase 1 — reads the safe view (no token columns), scoped by
-      // business membership via its own RLS (migration 023), not a
-      // direct whatsapp_config row.
-      const { data } = await supabase
-        .from("whatsapp_accounts_public")
-        .select("status")
-        .eq("is_default", true)
-        .maybeSingle();
-
-      setWhatsappConnected(data?.status === "connected");
+      // Phase 1 — reads the safe view (no token columns), explicitly
+      // scoped to the user's own business (not just is_default, which
+      // could match another business's row the user can also see),
+      // not a direct whatsapp_config row.
+      const connected = await hasConnectedWhatsAppAccount(supabase, user.id);
+      setWhatsappConnected(connected);
     };
 
     checkConnection();

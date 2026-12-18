@@ -109,3 +109,38 @@ export async function getBusinessIdForUser(db: SupabaseClient, userId: string): 
   }
   return data.business_id as string
 }
+
+/**
+ * whatsapp_accounts.status has been written in both casings across
+ * the codebase — the manual-connect path writes lowercase 'connected'
+ * (its own DEFAULT), while connect-number.ts stores Meta's own
+ * phone-number status field verbatim, which is uppercase ('CONNECTED').
+ * Every "is this account connected" check must compare case-
+ * insensitively against this single helper instead of its own
+ * ad-hoc === 'connected'.
+ */
+export function isConnectedStatus(status: string | null | undefined): boolean {
+  return (status ?? '').toUpperCase() === 'CONNECTED'
+}
+
+/**
+ * Whether the current user's business has a connected default
+ * WhatsApp account — the single source of truth for "is WhatsApp
+ * connected" banners/checklists. Reads whatsapp_accounts_public
+ * (not the legacy whatsapp_config table), scoped to the user's own
+ * business via getBusinessIdForUser, so it works with the caller's
+ * own RLS-scoped client — no service role needed.
+ */
+export async function hasConnectedWhatsAppAccount(db: SupabaseClient, userId: string): Promise<boolean> {
+  const businessId = await getBusinessIdForUser(db, userId).catch(() => null)
+  if (!businessId) return false
+
+  const { data } = await db
+    .from('whatsapp_accounts_public')
+    .select('status')
+    .eq('business_id', businessId)
+    .eq('is_default', true)
+    .maybeSingle()
+
+  return isConnectedStatus((data as { status: string } | null)?.status)
+}

@@ -292,8 +292,8 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
               <p className="text-xs font-medium text-slate-400 uppercase tracking-wider">
                 Preview (first {preview.length} rows)
               </p>
-              <div className="rounded-lg border border-slate-700 overflow-hidden">
-                <table className="w-full text-xs">
+              <div className="rounded-lg border border-slate-700 overflow-x-auto">
+                <table className="w-full min-w-[480px] text-xs">
                   <thead>
                     <tr className="bg-slate-800">
                       <th className="px-3 py-1.5 text-left text-slate-400 font-medium">Phone</th>

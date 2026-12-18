@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { getWhatsAppClient, getBusinessIdForUser } from './account-resolver'
+import { getWhatsAppClient, getBusinessIdForUser, hasConnectedWhatsAppAccount } from './account-resolver'
 
 function chainable(result: unknown) {
   const obj = {
@@ -125,5 +125,44 @@ describe('getBusinessIdForUser', () => {
   it('throws when the user has no business', async () => {
     const db = fakeDb({ data: null, error: null })
     await expect(getBusinessIdForUser(db, 'user-1')).rejects.toThrow(/No business found/)
+  })
+})
+
+describe('hasConnectedWhatsAppAccount', () => {
+  it('returns true for an uppercase CONNECTED status (Meta\'s own casing)', async () => {
+    const db = fakeDbSequence([
+      { data: { business_id: 'biz-A' }, error: null },
+      { data: { status: 'CONNECTED' }, error: null },
+    ])
+    await expect(hasConnectedWhatsAppAccount(db, 'user-1')).resolves.toBe(true)
+  })
+
+  it('returns true for a lowercase connected status (manual-connect casing)', async () => {
+    const db = fakeDbSequence([
+      { data: { business_id: 'biz-A' }, error: null },
+      { data: { status: 'connected' }, error: null },
+    ])
+    await expect(hasConnectedWhatsAppAccount(db, 'user-1')).resolves.toBe(true)
+  })
+
+  it('returns false when the business has no default whatsapp_accounts row', async () => {
+    const db = fakeDbSequence([
+      { data: { business_id: 'biz-A' }, error: null },
+      { data: null, error: null },
+    ])
+    await expect(hasConnectedWhatsAppAccount(db, 'user-1')).resolves.toBe(false)
+  })
+
+  it('returns false (not throw) when the user has no business at all', async () => {
+    const db = fakeDb({ data: null, error: null })
+    await expect(hasConnectedWhatsAppAccount(db, 'user-1')).resolves.toBe(false)
+  })
+
+  it('returns false for a disconnected default account', async () => {
+    const db = fakeDbSequence([
+      { data: { business_id: 'biz-A' }, error: null },
+      { data: { status: 'disconnected' }, error: null },
+    ])
+    await expect(hasConnectedWhatsAppAccount(db, 'user-1')).resolves.toBe(false)
   })
 })

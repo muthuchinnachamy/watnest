@@ -1607,3 +1607,76 @@ describe("processWebhook — status updates: Meta error capture", () => {
     expect(state.broadcastRecipientUpdates).toHaveLength(0);
   });
 });
+
+// Prod-readiness audit (2026-12-14), B3 — every other describe block in
+// this file calls processWebhook directly, so the POST handler's own
+// signature check (route.ts lines ~238-250) was never actually
+// exercised at the HTTP layer; only webhook-signature.test.ts unit-tests
+// verifyMetaWebhookSignature() in isolation.
+describe("POST — signature verification (prod-readiness audit B3)", () => {
+  const ORIGINAL_SECRET = process.env.META_APP_SECRET;
+
+  afterEach(() => {
+    if (ORIGINAL_SECRET === undefined) delete process.env.META_APP_SECRET;
+    else process.env.META_APP_SECRET = ORIGINAL_SECRET;
+  });
+
+  it("401s a request with a bad x-hub-signature-256", async () => {
+    process.env.META_APP_SECRET = "test-secret";
+    const { POST } = await import("./route");
+
+    const res = await POST(
+      new Request("http://x/api/whatsapp/webhook", {
+        method: "POST",
+        body: JSON.stringify({ entry: [] }),
+        headers: { "x-hub-signature-256": "sha256=0000000000000000000000000000000000000000000000000000000000000000" },
+      }),
+    );
+
+    expect(res.status).toBe(401);
+  });
+
+  it("401s every request when META_APP_SECRET is not configured (fail closed)", async () => {
+    delete process.env.META_APP_SECRET;
+    const { POST } = await import("./route");
+
+    const res = await POST(
+      new Request("http://x/api/whatsapp/webhook", {
+        method: "POST",
+        body: JSON.stringify({ entry: [] }),
+      }),
+    );
+
+    expect(res.status).toBe(401);
+  });
+});
+
+// Prod-readiness audit (2026-12-14), B3 — the existing "Phase 1
+// multi-business routing" block above only exercises one non-default
+// business plus the unroutable case; this adds the literal "2
+// businesses, 2 numbers" no-cross-leak assertion the audit asked for.
+describe("processWebhook — multi-business cross-leak (prod-readiness audit B3)", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.contactInserts = [];
+    state.webhookEventsUpserts = [];
+  });
+
+  it("routes two businesses' numbers independently with no data landing on the other business", async () => {
+    await processWebhook(
+      makeWebhookPayloadForPhone("pnid-1", "918000000001", "wamid.BIZA_1", "Hi there"),
+    );
+    await processWebhook(
+      makeWebhookPayloadForPhone("pnid-2", "918000000002", "wamid.BIZB_1", "Hi there"),
+    );
+
+    expect(state.contactInserts).toHaveLength(2);
+    const [first, second] = state.contactInserts;
+    expect(first).toMatchObject({ user_id: "user-1", phone: "918000000001" });
+    expect(second).toMatchObject({ user_id: "user-2", phone: "918000000002" });
+    // Neither business's insert carries the other business's user_id —
+    // the actual "no cross-leak" assertion.
+    expect(first.user_id).not.toBe(second.user_id);
+    expect(state.webhookEventsUpserts.some((e) => e.status === "unrouted")).toBe(false);
+  });
+});

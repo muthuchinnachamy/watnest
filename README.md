@@ -83,16 +83,25 @@ Key pages:
 
 ## Background jobs (cron)
 
-Three endpoints need to be hit on a schedule by something outside the
-app — this repo doesn't run its own scheduler. All three share one
+Five endpoints need to be hit on a schedule by something outside the
+app — this repo doesn't run its own scheduler. All five share one
 secret (`CRON_SECRET` — see `.env.local.example`) sent as the
 `x-cron-secret` header, checked with a constant-time comparison.
 
+Each one also has a canonical `POST /api/cron/<job>` path (e.g.
+`/api/cron/automations`) — same auth, same behavior, same handler
+function under the hood. The legacy paths below (some `GET`) are kept
+only as aliases for anything already pointed at them; point anything
+new at `/api/cron/<job>` instead, which is what
+`supabase/bootstrap.md`'s pg_cron setup schedules.
+
 | Endpoint | Method | Suggested interval | What it does |
 |---|---|---|---|
-| `/api/whatsapp/broadcast/worker` | `POST` | every 1 minute | Drains queued broadcast recipients at a throttled rate, with retry/backoff. Required if you send any broadcast. |
-| `/api/automations/cron` | `GET` | every 1-5 minutes | Resumes automations paused on a Wait step. Required if any automation uses Wait. |
-| `/api/flows/cron` | `GET` | every 5-60 minutes | Times out abandoned Flow runs. Required if you use Flows with a timeout fallback. |
+| `/api/whatsapp/broadcast/worker` (alias: `/api/cron/broadcast-worker`) | `POST` | every 1 minute | Drains queued broadcast recipients at a throttled rate, with retry/backoff. Required if you send any broadcast. |
+| `/api/automations/cron` (alias: `/api/cron/automations`) | `GET` / `POST` | every 1-5 minutes | Resumes automations paused on a Wait step. Required if any automation uses Wait. |
+| `/api/flows/cron` (alias: `/api/cron/flows`) | `GET` / `POST` | every 5-60 minutes | Times out abandoned Flow runs. Required if you use Flows with a timeout fallback. |
+| `/api/reports/cron` (alias: `/api/cron/reports`) | `GET` / `POST` | daily | Sends the monthly/weekly results summary — gated inside the route (1st of month / Monday, IST), not by this schedule. |
+| `/api/cron/coupon-expiry` | `POST` | daily | Marks expired, unredeemed welcome coupons (`contact_coupons.expired_marked_at`). |
 
 **Local development**: there's no cron pinger on your machine either, so
 queued/scheduled broadcasts just sit there until something hits the

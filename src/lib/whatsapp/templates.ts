@@ -12,7 +12,7 @@
  */
 
 const META_API_VERSION = 'v21.0'
-const META_API_BASE = `https://graph.facebook.com/${META_API_VERSION}`
+export const META_API_BASE = `https://graph.facebook.com/${META_API_VERSION}`
 
 export interface TemplateDef {
   name: string
@@ -240,7 +240,7 @@ export async function createUtilityTemplate(args: {
   return { name: def.name, language: def.language, result: `failed: ${metaErrorMessage(json)}` }
 }
 
-function metaErrorMessage(json: unknown): string {
+export function metaErrorMessage(json: unknown): string {
   const err = (json as { error?: { message?: string; code?: number; error_subcode?: number } } | null)?.error
   if (!err) return '(no error detail)'
   return `${err.message ?? 'unknown'} (code ${err.code ?? '?'}${err.error_subcode ? `/${err.error_subcode}` : ''})`
@@ -255,15 +255,29 @@ function metaErrorMessage(json: unknown): string {
  * endpoint, unlike every other Graph API call in this repo.
  * https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-message-templates
  */
-export async function uploadHeaderImage(args: {
+export type HeaderMediaKind = 'image' | 'video' | 'document'
+
+/** Default MIME type assumed for a header media kind when the caller
+ *  doesn't know the exact one (e.g. the fixed-catalog JPEG sample). */
+export const HEADER_MEDIA_DEFAULT_MIME: Record<HeaderMediaKind, string> = {
+  image: 'image/jpeg',
+  video: 'video/mp4',
+  document: 'application/pdf',
+}
+
+/** General form of uploadHeaderImage below — any header media kind
+ *  (image/video/document), not just JPEG images. */
+export async function uploadHeaderMedia(args: {
   appId: string
   accessToken: string
-  imageBuffer: Buffer<ArrayBuffer>
+  buffer: Buffer<ArrayBuffer>
+  mimeType: string
+  fileName?: string
 }): Promise<string> {
-  const { appId, accessToken, imageBuffer: buffer } = args
+  const { appId, accessToken, buffer, mimeType, fileName = 'template-header' } = args
 
   const startRes = await fetch(
-    `${META_API_BASE}/${appId}/uploads?file_name=${encodeURIComponent('template-sample.jpg')}&file_length=${buffer.byteLength}&file_type=image/jpeg`,
+    `${META_API_BASE}/${appId}/uploads?file_name=${encodeURIComponent(fileName)}&file_length=${buffer.byteLength}&file_type=${encodeURIComponent(mimeType)}`,
     { method: 'POST', headers: { Authorization: `Bearer ${accessToken}` } },
   )
   const startJson = await startRes.json().catch(() => null)
@@ -279,9 +293,25 @@ export async function uploadHeaderImage(args: {
   })
   const byteJson = await byteRes.json().catch(() => null)
   if (!byteRes.ok || !byteJson?.h) {
-    throw new Error(`Failed to upload image bytes: ${byteRes.status} ${metaErrorMessage(byteJson)}`)
+    throw new Error(`Failed to upload media bytes: ${byteRes.status} ${metaErrorMessage(byteJson)}`)
   }
   return byteJson.h as string
+}
+
+/** JPEG-specific convenience wrapper kept for the fixed TEMPLATE_DEFS
+ *  catalog (createStandardTemplates) — always a JPEG sample image. */
+export async function uploadHeaderImage(args: {
+  appId: string
+  accessToken: string
+  imageBuffer: Buffer<ArrayBuffer>
+}): Promise<string> {
+  return uploadHeaderMedia({
+    appId: args.appId,
+    accessToken: args.accessToken,
+    buffer: args.imageBuffer,
+    mimeType: HEADER_MEDIA_DEFAULT_MIME.image,
+    fileName: 'template-sample.jpg',
+  })
 }
 
 export interface TemplateResultRow {

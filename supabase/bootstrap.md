@@ -68,15 +68,17 @@ at the new prod project, then revert):
 
 ```bash
 npx tsx scripts/upload-demo-video.ts
-npx tsx scripts/upload-template-assets.ts
+npx tsx scripts/seed-template-assets.ts
 ```
 
 The first uploads `public/demo/watnest-demo.mp4` to
 `public-assets/demo/watnest-demo.mp4` (the greeting-flow fallback
-video link). The second uploads `scripts/assets/shopping.jpeg` to
-`public-assets/templates/shopping.jpeg` (the sample header image the
-Settings → Templates "Create standard templates" button fetches by
-public URL).
+video link). The second uploads every file in
+`scripts/assets/templates/` (currently just `shopping.jpeg`, the
+sample header image the Settings → Templates "Create standard
+templates" button fetches by public URL) to `public-assets/templates/`
+— idempotent, so re-running it after adding a new asset file only
+uploads what changed.
 
 ## 4. Auth settings
 
@@ -105,45 +107,119 @@ Steps:
 3. Send yourself a test invite (see `docs/DEPLOY.md`'s smoke tests)
    to confirm delivery.
 
-## 5. Schedule the broadcast worker (pg_cron + pg_net + Vault)
+## 5. Schedule the cron jobs (pg_cron + pg_net + Vault)
 
 Do this **after** your production app is deployed and you have its
-real URL (`docs/DEPLOY.md`) — the cron job below calls that URL
-directly, so it can't be a migration (migrations run before the app
-has a domain) and can't be checked into `supabase/migrations/`.
+real URL (`docs/DEPLOY.md`) — every `cron.schedule` call below hits
+that URL directly, so it can't be a migration (migrations run before
+the app has a domain, including on every local `supabase db reset` —
+baking `app.homebutton.tech` into a migration would mean every
+developer's local reset schedules a pg_cron job that fires real HTTP
+calls at production, forever after) and can't be checked into
+`supabase/migrations/`.
 
-**5a. Enable the extensions** (Database → Extensions, or SQL Editor —
-Supabase permits enabling these two via SQL even on a non-superuser
-connection):
-
-```sql
-create extension if not exists pg_cron;
-create extension if not exists pg_net;
-```
+**5a. Extensions** — already enabled for you by
+`supabase/migrations/045_cron_schedule.sql` (`pg_cron` + `pg_net`,
+idempotent, ran with every other migration in step 2). Nothing to do
+here; confirm with `select * from pg_extension where extname in ('pg_cron', 'pg_net');`
+if you want to double-check.
 
 **5b. Store `CRON_SECRET` in Vault** — run this once, in the SQL
 Editor, with your **actual** `CRON_SECRET` value substituted in. Never
 commit this command (with the real value filled in) anywhere — run it
-directly in the SQL Editor and don't save it to a file:
+directly in the SQL Editor and don't save it to a file. One secret
+covers every job below, same convention as `src/lib/cron-auth.ts`:
 
 ```sql
 select vault.create_secret(
   'paste-your-real-CRON_SECRET-value-here',
   'cron_secret',
-  'Shared secret for the broadcast worker cron job (POST /api/whatsapp/broadcast/worker)'
+  'Shared secret for every /api/cron/* scheduled job'
 );
 ```
 
-**5c. Schedule the job** — replace `https://app.homebutton.tech` with
-your real deployed domain:
+**5c. Schedule each job** — replace `https://app.homebutton.tech` with
+your real deployed domain in all five. Every job hits the canonical
+`/api/cron/<job>` path (POST, `x-cron-secret` header) — see
+`docs/DEPLOY.md`'s "Scheduled jobs" section for the full schedule
+table with IST times and what each job does.
 
 ```sql
+-- Broadcast worker — only if deploying to Vercel (serverless; can't
+-- run a persistent process). If self-hosting on a VPS instead, skip
+-- this one and use `pm2 start deploy/ecosystem.config.js` there, which
+-- polls the same route itself — don't run both for the same deploy.
 select cron.schedule(
-  'broadcast-worker-every-minute',
+  'watnest-broadcast-worker',
   '* * * * *',
   $$
   select net.http_post(
-    url := 'https://app.homebutton.tech/api/whatsapp/broadcast/worker',
+    url := 'https://app.homebutton.tech/api/cron/broadcast-worker',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+-- Reports — daily; the route only actually sends on the 1st of the
+-- month (monthly) or a Monday (weekly), both IST.
+select cron.schedule(
+  'watnest-reports',
+  '30 0 * * *',
+  $$
+  select net.http_post(
+    url := 'https://app.homebutton.tech/api/cron/reports',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+-- Automations — resumes Wait-step runs.
+select cron.schedule(
+  'watnest-automations',
+  '*/2 * * * *',
+  $$
+  select net.http_post(
+    url := 'https://app.homebutton.tech/api/cron/automations',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+-- Flows — sweeps abandoned runs.
+select cron.schedule(
+  'watnest-flows',
+  '*/15 * * * *',
+  $$
+  select net.http_post(
+    url := 'https://app.homebutton.tech/api/cron/flows',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+-- Coupon expiry — low urgency, once daily.
+select cron.schedule(
+  'watnest-coupon-expiry',
+  '0 2 * * *',
+  $$
+  select net.http_post(
+    url := 'https://app.homebutton.tech/api/cron/coupon-expiry',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
@@ -166,18 +242,21 @@ vars, then update Vault with
 (find `id` via `select id from vault.secrets where name = 'cron_secret';`).
 
 **To verify it's running**: `select * from cron.job_run_details order by start_time desc limit 10;`
-— you should see a new row roughly every minute, with `status = 'succeeded'`.
+— you should see rows for each scheduled `jobid`, with `status = 'succeeded'`.
 
-**To pause/stop it**: `select cron.unschedule('broadcast-worker-every-minute');`
+**To pause/stop one**: `select cron.unschedule('watnest-reports');` (or
+whichever job name).
 
 ## 6. Verify
 
 - [ ] `npm run check:env` passes locally with the production values
       copied into a scratch `.env.local` (never commit that file).
-- [ ] All 30 migrations applied with no errors.
-- [ ] Storage → 4 buckets exist, `public-assets` has the demo video +
-      `templates/shopping.jpeg`.
+- [ ] All migrations applied with no errors.
+- [ ] Storage → 4 buckets exist, `public-assets` has the demo video,
+      `templates/shopping.jpeg`, and whatever else
+      `scripts/seed-template-assets.ts` uploaded.
 - [ ] Auth → Site URL + both redirect URLs set, custom SMTP enabled
       and test-invite delivered.
-- [ ] `select * from cron.job;` shows `broadcast-worker-every-minute`
-      scheduled `* * * * *`.
+- [ ] `select * from cron.job;` shows every `watnest-*` job scheduled
+      (minus `watnest-broadcast-worker` if you're running that one via
+      PM2 instead — see step 5c).

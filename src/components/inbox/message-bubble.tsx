@@ -122,6 +122,31 @@ function MediaImage({ url, alt }: { url: string; alt: string }) {
   );
 }
 
+export type InteractiveBubbleView =
+  | { kind: "tapped"; label: string }
+  | { kind: "sent"; bodyText: string | null; options: string[] };
+
+/**
+ * Pure decision logic for the "interactive" content_type case, split
+ * out so it's unit-testable without a DOM (same convention as
+ * src/lib/broadcasts/image-upload.ts's isAllowedHeaderImageMime).
+ * sender_type is the only signal needed to tell an inbound customer
+ * tap (content_text is already the tapped title) from an outbound
+ * bot-offered set of options (interactive_options, migration 043).
+ */
+export function resolveInteractiveBubbleView(
+  message: Pick<Message, "sender_type" | "content_text" | "interactive_options">,
+): InteractiveBubbleView {
+  if (message.sender_type === "customer") {
+    return { kind: "tapped", label: message.content_text || "[Interactive reply]" };
+  }
+  return {
+    kind: "sent",
+    bodyText: message.content_text || null,
+    options: message.interactive_options ?? [],
+  };
+}
+
 function MessageContent({ message }: { message: Message }) {
   switch (message.content_type) {
     case "text":
@@ -220,20 +245,37 @@ function MessageContent({ message }: { message: Message }) {
       );
 
     case "interactive": {
-      // Customer tapped a reply button or list row on a message the bot
-      // sent. We show the tapped option's title (already in content_text,
-      // set by parseMessageContent in the webhook) with a small affordance
-      // so agents reading the inbox can tell at a glance that this is a
-      // tap rather than the customer typing the same words.
-      return (
-        <div className="flex flex-col gap-0.5">
-          <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+      const view = resolveInteractiveBubbleView(message);
+      if (view.kind === "tapped") {
+        // Customer tapped a reply button or list row on a message the
+        // bot sent — the tapped title is already in content_text (set
+        // by parseMessageContent in the webhook). A small badge is
+        // enough; there's no separate "options offered" to show for
+        // an inbound tap.
+        return (
+          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-slate-700/60 px-2 py-0.5 text-xs font-medium text-slate-200">
             <CornerDownLeft className="h-3 w-3" />
-            Button reply
+            Tapped: {view.label}
           </span>
-          <p className="whitespace-pre-wrap break-words text-sm">
-            {message.content_text || "[Interactive reply]"}
-          </p>
+        );
+      }
+      // Outbound bot-sent interactive message — render the body text
+      // plus whichever buttons/list options it offered, as inert grey
+      // chips. This is not a real tap, so no "tapped"/"reply" wording.
+      return (
+        <div className="flex flex-col gap-1.5">
+          {view.bodyText && (
+            <p className="whitespace-pre-wrap break-words text-sm">{view.bodyText}</p>
+          )}
+          {view.options.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {view.options.map((option, i) => (
+                <span key={i} className="rounded-full bg-black/10 px-2 py-0.5 text-xs text-current">
+                  {option}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       );
     }

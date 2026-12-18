@@ -274,12 +274,19 @@ async function sendInteractiveViaMeta(
   //
   // We do NOT set interactive_reply_id here — that column is reserved
   // for the customer's tap on this message, populated by the webhook
-  // when their reply arrives.
+  // when their reply arrives. interactive_options (migration 043) is
+  // what we DID offer, so the inbox can render it as read-only chips.
+  const interactiveOptions =
+    input.kind === 'buttons'
+      ? input.buttons.map((b) => b.title)
+      : input.sections.flatMap((s) => s.rows.map((r) => r.title))
+
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: input.conversationId,
     sender_type: 'bot',
     content_type: 'interactive',
     content_text: input.bodyText,
+    interactive_options: interactiveOptions,
     message_id: waMessageId,
     status: 'sent',
   })

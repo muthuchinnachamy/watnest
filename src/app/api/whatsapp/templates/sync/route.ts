@@ -58,6 +58,7 @@ interface MetaTemplate {
   status: 'APPROVED' | 'PENDING' | 'REJECTED' | 'PAUSED'
   category: string
   components?: MetaTemplateComponent[]
+  rejected_reason?: string
 }
 
 /**
@@ -166,7 +167,7 @@ export async function POST(request: NextRequest) {
     const metaTemplates: MetaTemplate[] = []
     let nextUrl:
       | string
-      | null = `${META_API_BASE}/${wabaId}/message_templates?limit=100&fields=id,name,language,status,category,components`
+      | null = `${META_API_BASE}/${wabaId}/message_templates?limit=100&fields=id,name,language,status,category,components,rejected_reason`
     const PAGE_CAP = 20
     let pageCount = 0
 
@@ -220,6 +221,11 @@ export async function POST(request: NextRequest) {
         body_text: body?.text ?? '',
         footer_text: footer?.text ?? null,
         status: normalizeStatus(t.status),
+        meta_template_id: t.id,
+        rejection_reason:
+          t.status.toUpperCase() === 'REJECTED' && t.rejected_reason && t.rejected_reason !== 'NONE'
+            ? t.rejected_reason
+            : null,
         updated_at: new Date().toISOString(),
       }
 
