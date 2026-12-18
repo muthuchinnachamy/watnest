@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { requireBusinessAccess, resolveOwnerUserId } from '@/lib/business/access'
+import { normalizeTemplateStatus } from '@/lib/whatsapp/template-status-webhook'
 
 /**
  * Sync message templates from Meta → local message_templates table.
@@ -72,28 +73,6 @@ function normalizeCategory(
   if (upper === 'UTILITY') return 'Utility'
   if (upper === 'AUTHENTICATION') return 'Authentication'
   return 'Marketing'
-}
-
-/**
- * Meta's template status is UPPERCASE; our DB uses TitleCase.
- */
-function normalizeStatus(
-  meta: string,
-): 'Draft' | 'Pending' | 'Approved' | 'Rejected' {
-  switch (meta.toUpperCase()) {
-    case 'APPROVED':
-      return 'Approved'
-    case 'PENDING':
-    case 'IN_APPEAL':
-    case 'PENDING_DELETION':
-      return 'Pending'
-    case 'REJECTED':
-    case 'DISABLED':
-    case 'PAUSED':
-      return 'Rejected'
-    default:
-      return 'Draft'
-  }
 }
 
 export async function POST(request: NextRequest) {
@@ -220,7 +199,7 @@ export async function POST(request: NextRequest) {
         header_content: header?.text ?? null,
         body_text: body?.text ?? '',
         footer_text: footer?.text ?? null,
-        status: normalizeStatus(t.status),
+        status: normalizeTemplateStatus(t.status),
         meta_template_id: t.id,
         rejection_reason:
           t.status.toUpperCase() === 'REJECTED' && t.rejected_reason && t.rejected_reason !== 'NONE'

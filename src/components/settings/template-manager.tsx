@@ -21,8 +21,11 @@ const categoryColors: Record<string, string> = {
 const statusColors: Record<string, string> = {
   Draft: 'bg-slate-600/20 text-slate-400 border-slate-600/30',
   Pending: 'bg-yellow-600/20 text-yellow-400 border-yellow-600/30',
+  Pending_deletion: 'bg-yellow-600/20 text-yellow-400 border-yellow-600/30',
   Approved: 'bg-primary/20 text-primary border-primary/30',
   Rejected: 'bg-red-600/20 text-red-400 border-red-600/30',
+  Disabled: 'bg-red-600/20 text-red-400 border-red-600/30',
+  Paused: 'bg-orange-600/20 text-orange-400 border-orange-600/30',
 };
 
 export function TemplateManager() {
@@ -45,6 +48,19 @@ export function TemplateManager() {
     fetchTemplates(user.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id]);
+
+  // Template status/quality lands via the WhatsApp webhook
+  // (message_template_status_update / _quality_update), not a user
+  // action in this tab — no Realtime subscription exists for
+  // templates today, so refetching on focus is the cheap way to pick
+  // up a Meta-driven approval/rejection without a manual Sync click.
+  useEffect(() => {
+    if (!user) return;
+    const onFocus = () => fetchTemplates(user.id);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   async function fetchTemplates(userId: string) {
     try {

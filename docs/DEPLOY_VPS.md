@@ -165,12 +165,12 @@ written there — those don't need a persistent process.
 Configuration → Webhook → **Edit**:
 - Callback URL: `https://app.homebutton.tech/api/whatsapp/webhook`
 - Verify token: the exact value you set as `WHATSAPP_WEBHOOK_VERIFY_TOKEN`
-- **Verify and Save**, then subscribe to both:
-  - `messages` (required — this is what the app handles today)
-  - `message_template_status_update` (subscribe now for forward
-    compatibility; **the webhook route has no handler for this field
-    yet** — subscribing is a safe no-op until that's built, not a
-    functioning feature today)
+- **Verify and Save**, then subscribe to all three:
+  - `messages` (inbound messages/replies)
+  - `message_template_status_update` (template approved/rejected/
+    paused/disabled/pending-deletion — updates `message_templates.status`
+    + `rejection_reason`; see `src/lib/whatsapp/template-status-webhook.ts`)
+  - `message_template_quality_update` (updates `message_templates.quality_score`)
 
 **System user token**: already an env var (`WHATSAPP_SYSTEM_TOKEN`,
 step 4) — nothing additional in Meta's dashboard beyond generating it

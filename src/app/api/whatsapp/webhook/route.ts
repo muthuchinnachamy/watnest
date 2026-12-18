@@ -21,6 +21,12 @@ import { handleButtonTap } from '@/lib/broadcasts/handle-button-tap'
 import { handleGreetingMessage, recordDemoProspect } from '@/lib/contacts/demo-greeting-webhook'
 import { handleCatalogReply, handleCatalogText } from '@/lib/catalog/catalog-webhook'
 import { engineSendText } from '@/lib/automations/meta-send'
+import {
+  handleTemplateStatusUpdate,
+  handleTemplateQualityUpdate,
+  type TemplateStatusUpdateValue,
+  type TemplateQualityUpdateValue,
+} from '@/lib/whatsapp/template-status-webhook'
 import { isDemoBusiness } from '@/lib/leads/demo-business'
 import { isLeadSourceTag, START_KEYWORD_RE, type LeadSourceTag } from '@/lib/leads/lead-capture'
 import {
@@ -114,8 +120,13 @@ interface WhatsAppWebhookEntry {
   id: string
   changes: Array<{
     value: {
-      messaging_product: string
-      metadata: {
+      messaging_product?: string
+      // Only present for phone-number-scoped fields (messages,
+      // statuses) — a template status/quality update is WABA-scoped
+      // (entry.id is the waba_id) and has no metadata/phone_number_id
+      // at all, hence optional rather than the WhatsAppMessage/
+      // statuses branches' implicit assumption that it always exists.
+      metadata?: {
         display_phone_number: string
         phone_number_id: string
       }
@@ -133,7 +144,8 @@ interface WhatsAppWebhookEntry {
          *  not just the bare status string. */
         errors?: unknown[]
       }>
-    }
+    } & Partial<TemplateStatusUpdateValue> &
+      Partial<TemplateQualityUpdateValue>
     field: string
   }>
 }
@@ -352,6 +364,24 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
   for (const entry of body.entry) {
     for (const change of entry.changes) {
       const value = change.value
+
+      // Template events are WABA-scoped (entry.id is the waba_id),
+      // not phone-number-scoped — no value.metadata at all, so this
+      // must branch before the phone_number_id access below.
+      if (change.field === 'message_template_status_update') {
+        await handleTemplateStatusUpdate(supabaseAdmin(), entry.id, value).catch((err) =>
+          console.error('[webhook] message_template_status_update failed:', err instanceof Error ? err.message : err),
+        )
+        continue
+      }
+      if (change.field === 'message_template_quality_update') {
+        await handleTemplateQualityUpdate(supabaseAdmin(), entry.id, value).catch((err) =>
+          console.error('[webhook] message_template_quality_update failed:', err instanceof Error ? err.message : err),
+        )
+        continue
+      }
+
+      if (!value.metadata) continue
       const phoneNumberId = value.metadata.phone_number_id
       const routed = await resolveBusinessForPhoneNumber(phoneNumberId)
 

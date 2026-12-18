@@ -240,9 +240,10 @@ export interface MessageTemplate {
   body_text: string;
   footer_text?: string;
   buttons?: Record<string, unknown>[];
-  status?: 'Draft' | 'Pending' | 'Approved' | 'Rejected';
+  status?: 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'Paused' | 'Disabled' | 'Pending_deletion';
   meta_template_id?: string | null;
   rejection_reason?: string | null;
+  quality_score?: 'GREEN' | 'YELLOW' | 'RED' | 'UNKNOWN' | null;
   created_at: string;
 }
 

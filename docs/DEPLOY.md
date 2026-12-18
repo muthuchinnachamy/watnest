@@ -83,7 +83,8 @@ before deploying.
    - Click **Verify and Save** — Meta calls the GET handler; it should
      succeed immediately (no need to wait for any database row, per
      the `WHATSAPP_WEBHOOK_VERIFY_TOKEN` env-based check).
-   - Subscribe to the `messages` field.
+   - Subscribe to `messages`, `message_template_status_update`, and
+     `message_template_quality_update`.
 4. Finish `supabase/bootstrap.md` step 5 (pg_cron) now that you have
    this real domain. Summary — full SQL is in that file, run once in
    the Supabase SQL Editor against the **production** database only

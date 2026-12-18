@@ -635,6 +635,15 @@ vi.mock("@supabase/supabase-js", () => ({
           // (uploadFromDisk has no real file to read in this test
           // env), landing on outcome 'demo_sent' either way.
           return chainable({ data: null, error: null });
+        case "message_templates":
+          // message_template_status_update / _quality_update wiring —
+          // exact match/fallback/idempotency semantics are covered by
+          // template-status-webhook.test.ts; this route-level test
+          // only needs to prove processWebhook dispatches to that
+          // handler at all (and never touches value.metadata, which
+          // doesn't exist on these WABA-scoped payloads), so one
+          // always-matches row is enough.
+          return chainable({ data: { id: "tpl-wired" }, error: null });
         case "leads": {
           // M1-5 lead pipeline — one in-memory row per test, filter-
           // blind (good enough at this route-level: the exact guarded-
@@ -1678,5 +1687,53 @@ describe("processWebhook — multi-business cross-leak (prod-readiness audit B3)
     // the actual "no cross-leak" assertion.
     expect(first.user_id).not.toBe(second.user_id);
     expect(state.webhookEventsUpserts.some((e) => e.status === "unrouted")).toBe(false);
+  });
+});
+
+describe("processWebhook — message_template_status_update / _quality_update dispatch", () => {
+  it("dispatches a status-update entry without touching value.metadata (WABA-scoped, no phone_number_id)", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "message_template_status_update",
+                // Deliberately no `metadata` key at all — this is the
+                // real Meta payload shape for this field; the route
+                // must not assume value.metadata.phone_number_id exists.
+                value: {
+                  message_template_id: "555",
+                  event: "APPROVED",
+                  reason: "NONE",
+                } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
+  });
+
+  it("dispatches a quality-update entry the same way", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "message_template_quality_update",
+                value: {
+                  message_template_id: "555",
+                  new_quality_score: "YELLOW",
+                } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
   });
 });
