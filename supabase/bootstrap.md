@@ -29,9 +29,25 @@ Vercel's env vars later, see `docs/DEPLOY.md`):
 - `anon` `public` key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - `service_role` `secret` key → `SUPABASE_SERVICE_ROLE_KEY`
 
-Open **SQL Editor** and run every file in `supabase/migrations/`, **in
-numeric order, one at a time** (001 through the highest-numbered file
-in the repo at deploy time):
+**Recommended — CLI** (scriptable, repeatable; the CLI version is
+pinned in `package.json`'s devDependencies so this is deterministic
+across machines):
+
+```bash
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push
+```
+
+This applies every file in `supabase/migrations/` in order in one
+step. `db push` is idempotent against a partially-applied database
+(it tracks what's already run), so re-running it after an interrupted
+push is safe.
+
+**Alternative — manual SQL Editor**, if you'd rather not link the CLI
+to production (e.g. no local Docker available): open **SQL Editor**
+and run every file in `supabase/migrations/`, **in numeric order, one
+at a time** (001 through the highest-numbered file in the repo at
+deploy time):
 
 ```
 001_initial_schema.sql

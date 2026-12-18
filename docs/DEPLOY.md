@@ -1,5 +1,8 @@
 # Deploying WACRM to production
 
+This is the Vercel path. Self-hosting on your own VPS instead? Use
+`docs/DEPLOY_VPS.md` — pick one, not both.
+
 Prerequisite: `supabase/bootstrap.md` is done — you have a production
 Supabase project in `ap-south-1` (Mumbai) with every migration applied,
 storage assets uploaded, and Auth/SMTP configured.
