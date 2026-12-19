@@ -43,7 +43,7 @@ deploy specifically:
 | `WHATSAPP_SYSTEM_TOKEN` | your platform system-user token |
 | `META_APP_ID` | Meta for Developers → your app → App ID |
 | `CRON_SECRET` | generate fresh — `openssl rand -hex 32` (you'll also paste this into Supabase Vault per bootstrap.md step 5) |
-| `NEXT_PUBLIC_SITE_URL` | `https://app.homebutton.tech` |
+| `NEXT_PUBLIC_SITE_URL` | `https://watnest.homebutton.tech` |
 | `PLATFORM_ADMIN_EMAILS` | your own email, comma-separated if more than one |
 
 Do **not** set `ALLOW_ENV_WHATSAPP_FALLBACK` at all in Production.
@@ -54,13 +54,13 @@ before deploying.
 
 ## 3. Domain + DNS
 
-1. **Project Settings → Domains → Add**: `app.homebutton.tech`.
+1. **Project Settings → Domains → Add**: `watnest.homebutton.tech`.
 2. Vercel shows you a CNAME (or A record, if using the apex domain —
-   `app.` is a subdomain here so CNAME applies) target, typically
+   `watnest.` is a subdomain here so CNAME applies) target, typically
    `cname.vercel-dns.com`.
 3. In your DNS provider for `homebutton.tech`, add:
    ```
-   CNAME   app   cname.vercel-dns.com
+   CNAME   watnest   cname.vercel-dns.com
    ```
 4. Wait for DNS propagation (minutes to an hour) — Vercel's Domains
    page shows a green checkmark once it verifies and issues the TLS
@@ -72,12 +72,12 @@ before deploying.
    manual deploy from the dashboard.
 2. Once live, verify:
    ```bash
-   curl https://app.homebutton.tech/api/health
+   curl https://watnest.homebutton.tech/api/health
    # {"ok":true,"db":"connected","version":"<commit-sha-or-version>"}
    ```
 3. **Configure the Meta webhook**: Meta for Developers → your app →
    WhatsApp → Configuration → Webhook → **Edit**:
-   - Callback URL: `https://app.homebutton.tech/api/whatsapp/webhook`
+   - Callback URL: `https://watnest.homebutton.tech/api/whatsapp/webhook`
    - Verify token: the exact same string you set as
      `WHATSAPP_WEBHOOK_VERIFY_TOKEN` in step 2.
    - Click **Verify and Save** — Meta calls the GET handler; it should
@@ -96,7 +96,7 @@ before deploying.
 ## 5. Smoke tests
 
 - [ ] `GET /api/health` returns `ok: true`.
-- [ ] Log in at `https://app.homebutton.tech/login` with an existing
+- [ ] Log in at `https://watnest.homebutton.tech/login` with an existing
       account (or sign up a fresh one).
 - [ ] **Forgot password**: `/forgot-password` → check email arrives
       (confirms custom SMTP is working) → click the link → lands on

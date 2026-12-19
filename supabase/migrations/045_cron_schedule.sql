@@ -11,7 +11,7 @@
 -- reset`), and scheduling a job with a hardcoded production URL
 -- inside a migration would mean every developer's local db reset
 -- schedules a pg_cron job that fires real HTTP calls at
--- app.homebutton.tech forever after. See supabase/bootstrap.md
+-- watnest.homebutton.tech forever after. See supabase/bootstrap.md
 -- step 5 for the actual `cron.schedule(...)` calls — those are run
 -- once by hand, against the production database only, after
 -- deployment, exactly like the existing broadcast-worker job already

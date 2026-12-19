@@ -108,12 +108,12 @@ uploads what changed.
 ## 4. Auth settings
 
 **Authentication → URL Configuration:**
-- **Site URL**: `https://app.homebutton.tech` (or whatever domain you
+- **Site URL**: `https://watnest.homebutton.tech` (or whatever domain you
   land on — see `docs/DEPLOY.md` for Vercel, `docs/DEPLOY_VPS.md` for
   a VPS).
 - **Redirect URLs** (add both, exact match required):
-  - `https://app.homebutton.tech/accept-invite`
-  - `https://app.homebutton.tech/auth/callback`
+  - `https://watnest.homebutton.tech/accept-invite`
+  - `https://watnest.homebutton.tech/auth/callback`
 
 **Authentication → Providers → Email**: leave Email enabled (password
 auth is the only sign-in method this app uses — no magic links or
@@ -140,7 +140,7 @@ real URL (`docs/DEPLOY.md` for Vercel, `docs/DEPLOY_VPS.md` for a
 self-hosted VPS) — every `cron.schedule` call below hits
 that URL directly, so it can't be a migration (migrations run before
 the app has a domain, including on every local `supabase db reset` —
-baking `app.homebutton.tech` into a migration would mean every
+baking `watnest.homebutton.tech` into a migration would mean every
 developer's local reset schedules a pg_cron job that fires real HTTP
 calls at production, forever after) and can't be checked into
 `supabase/migrations/`.
@@ -165,7 +165,7 @@ select vault.create_secret(
 );
 ```
 
-**5c. Schedule each job** — replace `https://app.homebutton.tech` with
+**5c. Schedule each job** — replace `https://watnest.homebutton.tech` with
 your real deployed domain in all five. Every job hits the canonical
 `/api/cron/<job>` path (POST, `x-cron-secret` header). This is the one
 canonical copy of this SQL/schedule table in the repo — `docs/DEPLOY.md`
@@ -185,7 +185,7 @@ select cron.schedule(
   '* * * * *',
   $$
   select net.http_post(
-    url := 'https://app.homebutton.tech/api/cron/broadcast-worker',
+    url := 'https://watnest.homebutton.tech/api/cron/broadcast-worker',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
@@ -200,7 +200,7 @@ select cron.schedule(
   '30 0 * * *',
   $$
   select net.http_post(
-    url := 'https://app.homebutton.tech/api/cron/reports',
+    url := 'https://watnest.homebutton.tech/api/cron/reports',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
@@ -215,7 +215,7 @@ select cron.schedule(
   '*/2 * * * *',
   $$
   select net.http_post(
-    url := 'https://app.homebutton.tech/api/cron/automations',
+    url := 'https://watnest.homebutton.tech/api/cron/automations',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
@@ -230,7 +230,7 @@ select cron.schedule(
   '*/15 * * * *',
   $$
   select net.http_post(
-    url := 'https://app.homebutton.tech/api/cron/flows',
+    url := 'https://watnest.homebutton.tech/api/cron/flows',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
@@ -245,7 +245,7 @@ select cron.schedule(
   '0 2 * * *',
   $$
   select net.http_post(
-    url := 'https://app.homebutton.tech/api/cron/coupon-expiry',
+    url := 'https://watnest.homebutton.tech/api/cron/coupon-expiry',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')

@@ -17,7 +17,7 @@ Goal: WACRM runs at a public HTTPS URL with a fresh production Supabase project 
 2. `/api/health`: returns { ok, db, version } without secrets; checks DB connectivity.
 3. Protected cron route for the broadcast worker (Authorization: Bearer CRON_SECRET) + `vercel.json` cron entry (every minute), or the pg_cron SQL, per the PART A recommendation.
 4. `supabase/bootstrap.md`: exact steps to create the production project in **ap-south-1 (Mumbai)**, run all migrations in order, create storage buckets + policies, upload the demo video, set Auth URLs and SMTP.
-5. `docs/DEPLOY.md`: Vercel setup (project, region bom1/Mumbai, env vars from the list, domain e.g. app.homebutton.tech, DNS record), first deploy, webhook URL to enter in Meta, smoke tests.
+5. `docs/DEPLOY.md`: Vercel setup (project, region bom1/Mumbai, env vars from the list, domain e.g. watnest.homebutton.tech, DNS record), first deploy, webhook URL to enter in Meta, smoke tests.
 6. Turn off dev-only paths in production (env-guarded), and make sure no secret is logged.
 7. Tests for check-env, the health route and the cron route auth. Run only related tests, then the full suite once; show only failures.
 

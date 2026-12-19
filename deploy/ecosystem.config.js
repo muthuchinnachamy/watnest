@@ -9,7 +9,7 @@
  * Two processes:
  *  - watnest-app: the Next.js server itself, listening on
  *    127.0.0.1:3100 only (nginx terminates TLS and proxies to it —
- *    deploy/nginx-app.homebutton.tech.conf).
+ *    deploy/nginx-watnest.homebutton.tech.conf).
  *  - watnest-worker: the broadcast-queue poller (scripts/broadcast-worker.ts),
  *    a separate long-lived process since draining the queue has
  *    nothing to do with serving HTTP requests.

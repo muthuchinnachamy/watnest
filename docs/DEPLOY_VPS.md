@@ -87,15 +87,15 @@ sudo ufw status numbered  # re-check after
 Do **not** open 3100 (the app's internal port) — nginx is the only
 thing that should reach it, over `127.0.0.1`, never a public interface.
 
-**Nginx** — install the server block (`deploy/nginx-app.homebutton.tech.conf`
+**Nginx** — install the server block (`deploy/nginx-watnest.homebutton.tech.conf`
 in this repo — proxies to `127.0.0.1:3100`, sets `client_max_body_size
 20m` for header-image/video uploads, gzip, and security headers). Its
 443 block has placeholder cert paths that don't exist yet — that's
 fixed in step 5, after DNS:
 
 ```bash
-sudo cp ~/wacrm/deploy/nginx-app.homebutton.tech.conf /etc/nginx/sites-available/app.homebutton.tech
-sudo ln -s /etc/nginx/sites-available/app.homebutton.tech /etc/nginx/sites-enabled/
+sudo cp ~/wacrm/deploy/nginx-watnest.homebutton.tech.conf /etc/nginx/sites-available/watnest.homebutton.tech
+sudo ln -s /etc/nginx/sites-available/watnest.homebutton.tech /etc/nginx/sites-enabled/
 sudo nginx -t      # validate before touching anything live
 sudo systemctl reload nginx
 ```
@@ -111,7 +111,7 @@ Fill in every value — same set as `docs/DEPLOY.md` step 2
 (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
 `SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_KEY`, `META_APP_SECRET`,
 `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_SYSTEM_TOKEN`, `META_APP_ID`,
-`CRON_SECRET`, `NEXT_PUBLIC_SITE_URL=https://app.homebutton.tech`,
+`CRON_SECRET`, `NEXT_PUBLIC_SITE_URL=https://watnest.homebutton.tech`,
 `PLATFORM_ADMIN_EMAILS`), plus `PORT=3100` to match the nginx proxy
 target and `deploy/ecosystem.config.js`.
 
@@ -139,19 +139,19 @@ GoDaddy DNS → `homebutton.tech` → **DNS Records** → **Add**:
 
 ```
 Type: A
-Name: app
+Name: watnest
 Value: <this VPS's public IP>
 TTL:  1 hour (or GoDaddy's default)
 ```
 
-Wait for propagation (`dig app.homebutton.tech +short` should return
+Wait for propagation (`dig watnest.homebutton.tech +short` should return
 the VPS IP) before running certbot in step 5.
 
 ## 5. SSL
 
 ```bash
 sudo apt install -y certbot python3-certbot-nginx   # if not already installed
-sudo certbot --nginx -d app.homebutton.tech
+sudo certbot --nginx -d watnest.homebutton.tech
 ```
 
 Certbot edits the 443 block nginx already has (step 3) in place
@@ -176,7 +176,7 @@ Starts both `watnest-app` (`next start -p 3100`, matches step 3's
 broadcast-queue poller) — see `deploy/ecosystem.config.js` for both.
 
 Verify: `curl http://127.0.0.1:3100/api/health` locally on the VPS,
-then `curl https://app.homebutton.tech/api/health` from outside now
+then `curl https://watnest.homebutton.tech/api/health` from outside now
 that nginx+TLS (step 5) are live.
 
 ## 7. Post-deploy steps
@@ -187,7 +187,7 @@ that nginx+TLS (step 5) are live.
   bootstrap.md step 3 — re-run here only if you added a new file to
   `scripts/assets/templates/` since.
 - **Create the platform admin**: sign up normally at
-  `https://app.homebutton.tech/signup` with your own email, then make
+  `https://watnest.homebutton.tech/signup` with your own email, then make
   sure that email is in the `PLATFORM_ADMIN_EMAILS` env var (step 3) —
   platform-admin access is an env-var check at request time, not a DB
   row (migration 026's comment), so no SQL/script step is needed
@@ -214,7 +214,7 @@ then, Meta is still sending real events to wherever it was pointed
 before (or nowhere, on a genuinely new number), so there's no customer
 traffic at risk here yet:
 
-- [ ] `curl https://app.homebutton.tech/api/health` → `{"ok":true,"db":"connected",...}`
+- [ ] `curl https://watnest.homebutton.tech/api/health` → `{"ok":true,"db":"connected",...}`
 - [ ] Log in at `/login` with an existing account.
 - [ ] Queue a broadcast to one opted-in test contact → sent within
       ~1 minute (confirms the `watnest-worker` PM2 process is actually
@@ -236,7 +236,7 @@ they need Meta actually pointed at this domain first.)
 This is the cutover — only do this once steps 1–8 are verified. Meta
 for Developers → your app → WhatsApp → Configuration → Webhook →
 **Edit**:
-- Callback URL: `https://app.homebutton.tech/api/whatsapp/webhook`
+- Callback URL: `https://watnest.homebutton.tech/api/whatsapp/webhook`
 - Verify token: the exact value you set as `WHATSAPP_WEBHOOK_VERIFY_TOKEN`
   (step 3)
 - **Verify and Save**, then confirm the three field subscriptions from
@@ -297,7 +297,7 @@ pm2 set pm2-logrotate:retain 14
 ```
 
 **Uptime monitoring**: [UptimeRobot](https://uptimerobot.com) → Add
-New Monitor → HTTP(s) → `https://app.homebutton.tech/api/health` →
+New Monitor → HTTP(s) → `https://watnest.homebutton.tech/api/health` →
 interval 5 min → alert contact of your choice. `/api/health` returns
 `503` (not `200`) when the DB is unreachable, so UptimeRobot's
 default "look for 200" check is sufficient — no keyword match needed.
