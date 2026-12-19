@@ -146,6 +146,21 @@ running `curl` the same way, on the same schedule.
 - **Data** — Supabase (Postgres + Auth + Storage + RLS).
 - **WhatsApp** — Meta Cloud API (official WhatsApp Business API).
 
+### Running the local Supabase stack (optional)
+
+Only needed for `supabase start` / `supabase db reset` (local migration
+testing) — day-to-day `npm run dev` talks to the hosted project in
+`.env.local` instead. The Supabase CLI is pinned to `2.122.1` in
+`package.json` because every newer CLI's default `supabase/realtime`
+image fails to start (`unable to find user nobody`). That pinned
+version in turn asks for a `supabase/postgrest` image tag Supabase has
+since removed upstream. Run this once per machine before `supabase
+start` to work around it (safe to re-run, local Docker tags only):
+
+```bash
+./scripts/fix-local-supabase-images.sh
+```
+
 ## Contributing
 
 This is a template, not a collaborative product — the expected flow is
