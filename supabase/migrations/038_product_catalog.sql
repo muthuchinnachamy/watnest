@@ -43,7 +43,7 @@ ALTER TABLE contacts
 -- PRODUCT_CATEGORIES
 -- ============================================================
 CREATE TABLE IF NOT EXISTS product_categories (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   key TEXT NOT NULL,
   name_en TEXT NOT NULL,
@@ -65,7 +65,7 @@ CREATE POLICY "Members can manage product categories" ON product_categories FOR 
 -- PRODUCTS
 -- ============================================================
 CREATE TABLE IF NOT EXISTS products (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   category_key TEXT NOT NULL,
   name_en TEXT NOT NULL,
@@ -94,7 +94,7 @@ CREATE POLICY "Members can manage products" ON products FOR ALL
 -- PRODUCT_ENQUIRIES — one row per customer tap on a product card.
 -- ============================================================
 CREATE TABLE IF NOT EXISTS product_enquiries (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
   product_id UUID REFERENCES products(id) ON DELETE SET NULL,

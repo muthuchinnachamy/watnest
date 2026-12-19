@@ -186,7 +186,7 @@ To support industry packs, the automation engine, the owner bot, the unified out
 ```sql
 -- Multi-tenancy
 CREATE TABLE tenants (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
   industry_pack_id UUID,
   status TEXT NOT NULL DEFAULT 'active',
@@ -194,7 +194,7 @@ CREATE TABLE tenants (
 );
 
 CREATE TABLE tenant_users (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   role TEXT NOT NULL CHECK (role IN ('owner','staff','cashier','homebutton_admin')),
@@ -204,7 +204,7 @@ CREATE TABLE tenant_users (
 
 -- Phone number / Coexistence
 CREATE TABLE phone_numbers (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   phone_number_id TEXT NOT NULL,
   waba_id TEXT NOT NULL,
@@ -228,7 +228,7 @@ ALTER TABLE contacts
 
 -- Offer claim tracking
 CREATE TABLE offer_codes (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   broadcast_id UUID NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
   contact_id UUID NOT NULL REFERENCES contacts(id),
   code TEXT NOT NULL UNIQUE,
@@ -240,7 +240,7 @@ CREATE TABLE offer_codes (
 
 -- Wallet / usage ledger
 CREATE TABLE usage_ledger (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   category TEXT NOT NULL,   -- marketing, utility, authentication
   message_count INTEGER NOT NULL DEFAULT 0,
@@ -251,7 +251,7 @@ CREATE TABLE usage_ledger (
 
 -- Unified outbox
 CREATE TABLE outbox (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   channel TEXT NOT NULL CHECK (channel IN ('whatsapp','sms')),
   payload JSONB NOT NULL,
@@ -265,7 +265,7 @@ CREATE TABLE outbox (
 
 -- Owner bot session
 CREATE TABLE owner_sessions (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   owner_phone TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'idle',  -- idle, awaiting_photo, awaiting_text, ...
@@ -276,7 +276,7 @@ CREATE TABLE owner_sessions (
 
 -- Audit log
 CREATE TABLE audit_log (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID REFERENCES tenants(id) ON DELETE SET NULL,
   actor_type TEXT NOT NULL CHECK (actor_type IN ('user','owner_bot','system')),
   actor_id TEXT,

@@ -178,7 +178,7 @@ GRANT EXECUTE ON FUNCTION insert_inbound_message(UUID, TEXT, TEXT, TEXT, TEXT, T
 --    enforcement mechanism (that's the unique index above).
 -- ============================================================
 CREATE TABLE IF NOT EXISTS webhook_events (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   tenant_id UUID,
   provider_event_id TEXT NOT NULL UNIQUE,

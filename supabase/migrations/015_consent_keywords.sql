@@ -36,7 +36,7 @@ ALTER TABLE whatsapp_config
 -- 2. consent_settings
 -- ============================================================
 CREATE TABLE IF NOT EXISTS consent_settings (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   tenant_id UUID,
   -- Empty array ([]) means "use the platform default" — not NULL,

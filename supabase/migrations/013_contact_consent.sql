@@ -74,7 +74,7 @@ CREATE INDEX IF NOT EXISTS idx_contacts_user_opt_in
 -- 2. contact_consent_events — append-only audit trail
 -- ============================================================
 CREATE TABLE IF NOT EXISTS contact_consent_events (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   tenant_id UUID,
   -- SET NULL (not CASCADE) — a deleted contact must not erase the

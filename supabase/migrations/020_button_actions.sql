@@ -31,7 +31,7 @@ ALTER TABLE broadcasts
   ADD COLUMN IF NOT EXISTS action_reply_ta TEXT;
 
 CREATE TABLE IF NOT EXISTS button_responses (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   -- Nullable, not yet enforced — see CLAUDE.md's multi-tenant-migration
   -- note; every new table carries this column ahead of need.

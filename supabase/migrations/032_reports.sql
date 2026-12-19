@@ -28,7 +28,7 @@ ALTER TABLE businesses
   ADD COLUMN IF NOT EXISTS owner_phone TEXT;
 
 CREATE TABLE IF NOT EXISTS report_runs (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   period_type TEXT NOT NULL CHECK (period_type IN ('monthly', 'weekly')),
   period_start DATE NOT NULL,

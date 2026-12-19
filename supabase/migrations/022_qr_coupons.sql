@@ -19,7 +19,7 @@ ALTER TABLE consent_settings
   ADD COLUMN IF NOT EXISTS coupon_amount INTEGER NOT NULL DEFAULT 50;
 
 CREATE TABLE IF NOT EXISTS contact_coupons (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   tenant_id UUID,
   contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,

@@ -11,7 +11,7 @@
   -- PROFILES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS profiles (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     full_name TEXT NOT NULL,
     email TEXT NOT NULL,
@@ -34,7 +34,7 @@
   -- CONTACTS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS contacts (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     phone TEXT NOT NULL,
     name TEXT,
@@ -56,7 +56,7 @@
   -- TAGS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS tags (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     color TEXT NOT NULL DEFAULT '#3b82f6',
@@ -71,7 +71,7 @@
   -- CONTACT_TAGS (many-to-many)
   -- ============================================================
   CREATE TABLE IF NOT EXISTS contact_tags (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
     tag_id UUID NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
@@ -90,7 +90,7 @@
   -- CUSTOM_FIELDS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS custom_fields (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     field_name TEXT NOT NULL,
     field_type TEXT NOT NULL DEFAULT 'text',
@@ -106,7 +106,7 @@
   -- CONTACT_CUSTOM_VALUES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS contact_custom_values (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
     custom_field_id UUID NOT NULL REFERENCES custom_fields(id) ON DELETE CASCADE,
     value TEXT,
@@ -123,7 +123,7 @@
   -- CONTACT_NOTES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS contact_notes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     note_text TEXT NOT NULL,
@@ -138,7 +138,7 @@
   -- CONVERSATIONS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS conversations (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'pending', 'closed')),
@@ -161,7 +161,7 @@
   -- MESSAGES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS messages (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     sender_type TEXT NOT NULL CHECK (sender_type IN ('customer', 'agent', 'bot')),
     sender_id UUID,
@@ -188,7 +188,7 @@
   -- WHATSAPP_CONFIG
   -- ============================================================
   CREATE TABLE IF NOT EXISTS whatsapp_config (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     phone_number_id TEXT NOT NULL,
     waba_id TEXT,
@@ -209,7 +209,7 @@
   -- MESSAGE_TEMPLATES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS message_templates (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'Marketing' CHECK (category IN ('Marketing', 'Utility', 'Authentication')),
@@ -232,7 +232,7 @@
   -- PIPELINES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS pipelines (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -246,7 +246,7 @@
   -- PIPELINE_STAGES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS pipeline_stages (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     pipeline_id UUID NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
@@ -265,7 +265,7 @@
   -- DEALS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS deals (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     pipeline_id UUID NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     stage_id UUID NOT NULL REFERENCES pipeline_stages(id),
@@ -292,7 +292,7 @@
   -- BROADCASTS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS broadcasts (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     template_name TEXT NOT NULL,
@@ -319,7 +319,7 @@
   -- BROADCAST_RECIPIENTS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS broadcast_recipients (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     broadcast_id UUID NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
     contact_id UUID NOT NULL REFERENCES contacts(id),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'delivered', 'read', 'replied', 'failed')),
@@ -746,7 +746,7 @@
   -- AUTOMATIONS
   -- ============================================================
   CREATE TABLE IF NOT EXISTS automations (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     description TEXT,
@@ -785,7 +785,7 @@
   --                    'yes' or 'no' identifying which path.
   -- ============================================================
   CREATE TABLE IF NOT EXISTS automation_steps (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     automation_id UUID NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
     parent_step_id UUID REFERENCES automation_steps(id) ON DELETE CASCADE,
     branch TEXT CHECK (branch IN ('yes', 'no')),
@@ -819,7 +819,7 @@
   -- on broadcast_recipients / deals).
   -- ============================================================
   CREATE TABLE IF NOT EXISTS automation_logs (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     automation_id UUID NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     contact_id UUID REFERENCES contacts(id) ON DELETE SET NULL,
@@ -851,7 +851,7 @@
   -- the engine uses the service-role client. No user policy exposed.
   -- ============================================================
   CREATE TABLE IF NOT EXISTS automation_pending_executions (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     automation_id UUID NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     contact_id UUID REFERENCES contacts(id) ON DELETE SET NULL,
@@ -1008,7 +1008,7 @@
   -- 2. message_reactions
   -- ============================================================
   CREATE TABLE IF NOT EXISTS message_reactions (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     message_id UUID NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
     conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     actor_type TEXT NOT NULL CHECK (actor_type IN ('customer', 'agent')),
@@ -1157,7 +1157,7 @@
   -- 2. flows
   -- ============================================================
   CREATE TABLE IF NOT EXISTS flows (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     description TEXT,
@@ -1194,7 +1194,7 @@
   -- 3. flow_nodes
   -- ============================================================
   CREATE TABLE IF NOT EXISTS flow_nodes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     flow_id UUID NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
     node_key TEXT NOT NULL,
     node_type TEXT NOT NULL CHECK (node_type IN (
@@ -1236,7 +1236,7 @@
   -- 4. flow_runs
   -- ============================================================
   CREATE TABLE IF NOT EXISTS flow_runs (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     flow_id UUID NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     -- contact_id intentionally SET NULL on delete (matches the
@@ -1296,7 +1296,7 @@
   -- 5. flow_run_events
   -- ============================================================
   CREATE TABLE IF NOT EXISTS flow_run_events (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     flow_run_id UUID NOT NULL REFERENCES flow_runs(id) ON DELETE CASCADE,
     event_type TEXT NOT NULL CHECK (event_type IN (
       'started',
@@ -1477,7 +1477,7 @@
     ON contacts(user_id, opt_in_status);
 
   CREATE TABLE IF NOT EXISTS contact_consent_events (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     tenant_id UUID,
     contact_id UUID REFERENCES contacts(id) ON DELETE SET NULL,
@@ -1660,7 +1660,7 @@
   GRANT EXECUTE ON FUNCTION insert_inbound_message(UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, UUID, TEXT) TO service_role;
 
   CREATE TABLE IF NOT EXISTS webhook_events (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
     tenant_id UUID,
     provider_event_id TEXT NOT NULL UNIQUE,
@@ -1678,7 +1678,7 @@
     ADD COLUMN IF NOT EXISTS business_name TEXT;
 
   CREATE TABLE IF NOT EXISTS consent_settings (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     tenant_id UUID,
     opt_out_keywords TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
@@ -2116,7 +2116,7 @@
     ADD COLUMN IF NOT EXISTS action_reply_ta TEXT;
 
   CREATE TABLE IF NOT EXISTS button_responses (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     -- Nullable, not yet enforced — see CLAUDE.md's multi-tenant-migration
     -- note; every new table carries this column ahead of need.
@@ -2190,7 +2190,7 @@
     ADD COLUMN IF NOT EXISTS last_demo_sent_at TIMESTAMPTZ;
 
   CREATE TABLE IF NOT EXISTS app_media (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     tenant_id UUID,
     key TEXT NOT NULL,
@@ -2243,7 +2243,7 @@
     ADD COLUMN IF NOT EXISTS coupon_amount INTEGER NOT NULL DEFAULT 50;
 
   CREATE TABLE IF NOT EXISTS contact_coupons (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     tenant_id UUID,
     contact_id UUID NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
@@ -2270,7 +2270,7 @@
   -- BUSINESSES
   -- ============================================================
   CREATE TABLE IF NOT EXISTS businesses (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -2282,7 +2282,7 @@
   -- BUSINESS_USERS (join: a business can have multiple member users)
   -- ============================================================
   CREATE TABLE IF NOT EXISTS business_users (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'admin', 'member')),
@@ -2339,7 +2339,7 @@
   -- WHATSAPP_ACCOUNTS (a business can own multiple WhatsApp numbers)
   -- ============================================================
   CREATE TABLE IF NOT EXISTS whatsapp_accounts (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
     waba_id TEXT,
     phone_number_id TEXT NOT NULL UNIQUE,

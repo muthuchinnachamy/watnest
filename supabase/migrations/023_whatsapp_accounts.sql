@@ -21,7 +21,7 @@
 -- BUSINESSES
 -- ============================================================
 CREATE TABLE IF NOT EXISTS businesses (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -33,7 +33,7 @@ ALTER TABLE businesses ENABLE ROW LEVEL SECURITY;
 -- BUSINESS_USERS (join: a business can have multiple member users)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS business_users (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'admin', 'member')),
@@ -90,7 +90,7 @@ CREATE POLICY "Members can view their business roster" ON business_users
 -- WHATSAPP_ACCOUNTS (a business can own multiple WhatsApp numbers)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS whatsapp_accounts (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   waba_id TEXT,
   phone_number_id TEXT NOT NULL UNIQUE,

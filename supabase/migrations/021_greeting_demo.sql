@@ -20,7 +20,7 @@ ALTER TABLE contacts
   ADD COLUMN IF NOT EXISTS last_demo_sent_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS app_media (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   tenant_id UUID,
   key TEXT NOT NULL,

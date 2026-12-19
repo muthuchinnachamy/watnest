@@ -45,7 +45,7 @@ ALTER TABLE businesses
 -- pattern as whatsapp_accounts' token columns).
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS business_invites (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   email TEXT NOT NULL,
   full_name TEXT,
@@ -69,7 +69,7 @@ ALTER TABLE business_invites ENABLE ROW LEVEL SECURITY;
 -- their own email check, never through RLS.
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS audit_log (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   admin_user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
   admin_email TEXT NOT NULL,
   action TEXT NOT NULL,
