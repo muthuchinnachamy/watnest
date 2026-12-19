@@ -83,23 +83,14 @@ before deploying.
    - Click **Verify and Save** — Meta calls the GET handler; it should
      succeed immediately (no need to wait for any database row, per
      the `WHATSAPP_WEBHOOK_VERIFY_TOKEN` env-based check).
-   - Subscribe to `messages`, `message_template_status_update`, and
-     `message_template_quality_update`.
+   - Subscribe to the three fields from `supabase/bootstrap.md` step 6
+     (`messages`, `message_template_status_update`,
+     `message_template_quality_update`).
 4. Finish `supabase/bootstrap.md` step 5 (pg_cron) now that you have
-   this real domain. Summary — full SQL is in that file, run once in
-   the Supabase SQL Editor against the **production** database only
-   (never as a migration, see that step's note on why):
-   - **Create the Vault secret** (step 5b): `select vault.create_secret('<your CRON_SECRET value>', 'cron_secret', 'Shared secret for every /api/cron/* scheduled job');` — one secret, reused by every job below via `x-cron-secret`, read fresh from `vault.decrypted_secrets` on every `net.http_post` call rather than ever being written in plain text into a job definition.
-   - **Schedule each job** (step 5c), all POST `/api/cron/<job>`:
-
-     | Job | Schedule (UTC) | Schedule (IST) | What it does |
-     |---|---|---|---|
-     | `watnest-broadcast-worker` | `* * * * *` | every minute | Drains queued broadcast sends. **Vercel only** — if self-hosting on a VPS, run this via PM2 instead (`pm2 start deploy/ecosystem.config.js`), not both. |
-     | `watnest-reports` | `30 0 * * *` | 06:00 daily | Sends the monthly (1st) / weekly (Mon) results summary — gated inside the route, not by this schedule. |
-     | `watnest-automations` | `*/2 * * * *` | every 2 min | Resumes automations paused on a Wait step. |
-     | `watnest-flows` | `*/15 * * * *` | every 15 min | Times out abandoned Flow runs. |
-     | `watnest-coupon-expiry` | `0 2 * * *` | 07:30 daily | Marks expired, unredeemed welcome coupons. |
-   - **Verify it's running**: `select * from cron.job_run_details order by start_time desc limit 10;` — expect `status = 'succeeded'` rows for each `jobid`. `select * from cron.job;` lists what's currently scheduled.
+   this real domain — full SQL, schedule table (with IST times), and
+   how to verify/pause a job are all there; run it once in the
+   Supabase SQL Editor against the **production** database only
+   (never as a migration, see that step's note on why).
    - **Seed template assets** (if not already done in bootstrap.md step 3, or after adding a new file to `scripts/assets/templates/`): `npx tsx scripts/seed-template-assets.ts` — idempotent, safe to re-run; without this, a genuinely fresh prod project's "Create standard templates" button 500s because the sample header image was never uploaded.
 
 ## 5. Smoke tests

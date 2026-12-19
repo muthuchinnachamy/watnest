@@ -1,8 +1,16 @@
 # Supabase production bootstrap
 
-One-time steps to stand up a fresh production Supabase project for WACRM.
-Run these in order. Nothing here needs app code changes — it's all
-dashboard clicks + SQL Editor + two CLI scripts.
+One-time steps to stand up a fresh production Supabase project for
+WACRM, plus the one-time Meta App Dashboard webhook-field config
+(step 6) that's also deploy-target-independent. Run these in order.
+Nothing here needs app code changes — it's all dashboard clicks + SQL
+Editor + two CLI scripts.
+
+This file is linked from, and should stay the single copy of this
+content for, both `docs/DEPLOY.md` (Vercel) and `docs/DEPLOY_VPS.md`
+(self-hosted VPS) — the deploy-target-specific steps (domain, env
+vars, the actual webhook callback URL) live in whichever of those two
+you're using, not here.
 
 ## 1. Create the project
 
@@ -24,7 +32,8 @@ dashboard clicks + SQL Editor + two CLI scripts.
 ## 2. Run every migration, in order
 
 From **Project Settings → API**, note down (you'll need these for
-Vercel's env vars later, see `docs/DEPLOY.md`):
+your deploy's env vars later — `docs/DEPLOY.md` for Vercel,
+`docs/DEPLOY_VPS.md` for a VPS):
 - Project URL → `NEXT_PUBLIC_SUPABASE_URL`
 - `anon` `public` key → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - `service_role` `secret` key → `SUPABASE_SERVICE_ROLE_KEY`
@@ -100,7 +109,8 @@ uploads what changed.
 
 **Authentication → URL Configuration:**
 - **Site URL**: `https://app.homebutton.tech` (or whatever domain you
-  land on — see `docs/DEPLOY.md`).
+  land on — see `docs/DEPLOY.md` for Vercel, `docs/DEPLOY_VPS.md` for
+  a VPS).
 - **Redirect URLs** (add both, exact match required):
   - `https://app.homebutton.tech/accept-invite`
   - `https://app.homebutton.tech/auth/callback`
@@ -120,13 +130,14 @@ Steps:
    domain/address.
 2. Paste them into **Authentication → Emails → SMTP Settings**, enable
    "Enable Custom SMTP".
-3. Send yourself a test invite (see `docs/DEPLOY.md`'s smoke tests)
-   to confirm delivery.
+3. Send yourself a test invite (see `docs/DEPLOY.md`'s or
+   `docs/DEPLOY_VPS.md`'s smoke tests) to confirm delivery.
 
 ## 5. Schedule the cron jobs (pg_cron + pg_net + Vault)
 
 Do this **after** your production app is deployed and you have its
-real URL (`docs/DEPLOY.md`) — every `cron.schedule` call below hits
+real URL (`docs/DEPLOY.md` for Vercel, `docs/DEPLOY_VPS.md` for a
+self-hosted VPS) — every `cron.schedule` call below hits
 that URL directly, so it can't be a migration (migrations run before
 the app has a domain, including on every local `supabase db reset` —
 baking `app.homebutton.tech` into a migration would mean every
@@ -156,15 +167,19 @@ select vault.create_secret(
 
 **5c. Schedule each job** — replace `https://app.homebutton.tech` with
 your real deployed domain in all five. Every job hits the canonical
-`/api/cron/<job>` path (POST, `x-cron-secret` header) — see
-`docs/DEPLOY.md`'s "Scheduled jobs" section for the full schedule
-table with IST times and what each job does.
+`/api/cron/<job>` path (POST, `x-cron-secret` header). This is the one
+canonical copy of this SQL/schedule table in the repo — `docs/DEPLOY.md`
+and `docs/DEPLOY_VPS.md` both link here instead of repeating it:
+
+| Job | Schedule (UTC) | Schedule (IST) | What it does |
+|---|---|---|---|
+| `watnest-broadcast-worker` | `* * * * *` | every minute | Drains queued broadcast sends. **Vercel only** — if self-hosting on a VPS, skip scheduling this one and run it via PM2 instead (`pm2 start deploy/ecosystem.config.js`, `docs/DEPLOY_VPS.md` step 6) — never both for the same deploy. |
+| `watnest-reports` | `30 0 * * *` | 06:00 daily | Sends the monthly (1st) / weekly (Mon) results summary — gated inside the route, not by this schedule. |
+| `watnest-automations` | `*/2 * * * *` | every 2 min | Resumes automations paused on a Wait step. |
+| `watnest-flows` | `*/15 * * * *` | every 15 min | Times out abandoned Flow runs. |
+| `watnest-coupon-expiry` | `0 2 * * *` | 07:30 daily | Marks expired, unredeemed welcome coupons. |
 
 ```sql
--- Broadcast worker — only if deploying to Vercel (serverless; can't
--- run a persistent process). If self-hosting on a VPS instead, skip
--- this one and use `pm2 start deploy/ecosystem.config.js` there, which
--- polls the same route itself — don't run both for the same deploy.
 select cron.schedule(
   'watnest-broadcast-worker',
   '* * * * *',
@@ -180,8 +195,6 @@ select cron.schedule(
   $$
 );
 
--- Reports — daily; the route only actually sends on the 1st of the
--- month (monthly) or a Monday (weekly), both IST.
 select cron.schedule(
   'watnest-reports',
   '30 0 * * *',
@@ -197,7 +210,6 @@ select cron.schedule(
   $$
 );
 
--- Automations — resumes Wait-step runs.
 select cron.schedule(
   'watnest-automations',
   '*/2 * * * *',
@@ -213,7 +225,6 @@ select cron.schedule(
   $$
 );
 
--- Flows — sweeps abandoned runs.
 select cron.schedule(
   'watnest-flows',
   '*/15 * * * *',
@@ -229,7 +240,6 @@ select cron.schedule(
   $$
 );
 
--- Coupon expiry — low urgency, once daily.
 select cron.schedule(
   'watnest-coupon-expiry',
   '0 2 * * *',
@@ -263,7 +273,26 @@ vars, then update Vault with
 **To pause/stop one**: `select cron.unschedule('watnest-reports');` (or
 whichever job name).
 
-## 6. Verify
+## 6. Meta webhook fields
+
+One-time Meta App Dashboard config, independent of which domain or
+deploy target you end up using — do this whenever you first set the
+webhook callback URL (`docs/DEPLOY.md` step 4 for Vercel,
+`docs/DEPLOY_VPS.md` step 9 for a VPS; both link back here instead of
+repeating this list). This is a **different webhook** than step 5's
+pg_cron jobs — this one is Meta calling *your* app
+(`/api/whatsapp/webhook`), not pg_cron calling your `/api/cron/*`
+routes.
+
+Meta for Developers → your app → WhatsApp → Configuration → Webhook →
+subscribe to all three fields:
+- `messages` — inbound messages/replies.
+- `message_template_status_update` — template approved/rejected/
+  paused/disabled/pending-deletion; updates `message_templates.status`
+  + `rejection_reason` (`src/lib/whatsapp/template-status-webhook.ts`).
+- `message_template_quality_update` — updates `message_templates.quality_score`.
+
+## 7. Verify
 
 - [ ] `npm run check:env` passes locally with the production values
       copied into a scratch `.env.local` (never commit that file).
@@ -276,3 +305,4 @@ whichever job name).
 - [ ] `select * from cron.job;` shows every `watnest-*` job scheduled
       (minus `watnest-broadcast-worker` if you're running that one via
       PM2 instead — see step 5c).
+- [ ] Meta webhook subscribed to all three fields from step 6.
