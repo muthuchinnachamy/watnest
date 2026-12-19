@@ -1,5 +1,9 @@
 # Deploying WACRM to production
 
+> **Legacy — production runs on a Hostinger VPS.** Follow
+> `docs/DEPLOY_VPS.md` instead. This Vercel path is kept for reference
+> only and is not what's actually deployed.
+
 This is the Vercel path. Self-hosting on your own VPS instead? Use
 `docs/DEPLOY_VPS.md` — pick one, not both.
 
@@ -55,16 +59,18 @@ before deploying.
 ## 3. Domain + DNS
 
 1. **Project Settings → Domains → Add**: `watnest.homebutton.tech`.
-2. Vercel shows you a CNAME (or A record, if using the apex domain —
-   `watnest.` is a subdomain here so CNAME applies) target, typically
-   `cname.vercel-dns.com`.
+2. **DNS record is an A record, not a CNAME** — production actually
+   points `watnest.homebutton.tech` at the Hostinger VPS's public IP
+   (see `docs/DEPLOY_VPS.md` step 4), not at Vercel. If you were
+   genuinely deploying to Vercel instead, you'd swap this for the
+   CNAME target Vercel's Domains page shows you.
 3. In your DNS provider for `homebutton.tech`, add:
    ```
-   CNAME   watnest   cname.vercel-dns.com
+   Type: A
+   Name: watnest
+   Value: <target server's public IP>
    ```
-4. Wait for DNS propagation (minutes to an hour) — Vercel's Domains
-   page shows a green checkmark once it verifies and issues the TLS
-   certificate automatically.
+4. Wait for DNS propagation (minutes to an hour).
 
 ## 4. First deploy
 
