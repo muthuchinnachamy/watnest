@@ -27,6 +27,7 @@ export default function NewBroadcastPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const draftId = searchParams.get('draftId');
+  const duplicateFrom = searchParams.get('duplicateFrom');
   const { createAndSendBroadcast, isProcessing } = useBroadcastSending();
   const { businessId } = useBusinessRole();
 
@@ -38,34 +39,46 @@ export default function NewBroadcastPage() {
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [headerImageUrl, setHeaderImageUrl] = useState<string | null>(null);
   const [buttonAction, setButtonAction] = useState<ButtonActionConfig | null>(null);
-  const [hydratingDraft, setHydratingDraft] = useState(!!draftId);
+  const [hydratingDraft, setHydratingDraft] = useState(!!draftId || !!duplicateFrom);
 
-  // Resume-draft (fixes "can't edit a saved draft's audience/contacts"):
-  // loads the draft row + its template and hydrates the wizard state.
+  // Resume-draft (fixes "can't edit a saved draft's audience/contacts")
+  // and Duplicate (fixes "every send needs a from-scratch broadcast,
+  // can't reuse one with a different image/video") both load an
+  // existing broadcast row + its template and hydrate the wizard state
+  // from it — they differ only in a few details handled below:
+  //  - draftId requires status === 'draft' and updates that same row
+  //    in place (see handleSaveDraft/handleSend); duplicateFrom accepts
+  //    any status and always creates a brand new broadcast, leaving
+  //    the source untouched.
+  //  - duplicateFrom clears the old schedule (a past timestamp isn't
+  //    useful) and suffixes the name with " (Copy)" so the list page
+  //    doesn't show two identically-named broadcasts.
   // audience_filter only ever persisted {type, tagIds} (see
-  // handleSaveDraft below), so a draft saved with a custom_field/csv
+  // handleSaveDraft below), so a source saved with a custom_field/csv
   // audience can't fully round-trip — it falls back to 'all' with a
   // heads-up toast rather than silently sending to the wrong people.
   useEffect(() => {
-    if (!draftId) return;
+    const sourceId = draftId ?? duplicateFrom;
+    const mode = draftId ? 'draft' : duplicateFrom ? 'duplicate' : null;
+    if (!sourceId || !mode) return;
     let cancelled = false;
     (async () => {
       const supabase = createClient();
       const { data: draft, error } = await supabase
         .from('broadcasts')
         .select('*')
-        .eq('id', draftId)
+        .eq('id', sourceId)
         .maybeSingle();
 
       if (cancelled) return;
       if (error || !draft) {
-        toast.error('Could not load that draft.');
+        toast.error(mode === 'draft' ? 'Could not load that draft.' : 'Could not load that broadcast.');
         router.push('/broadcasts');
         return;
       }
-      if (draft.status !== 'draft') {
+      if (mode === 'draft' && draft.status !== 'draft') {
         toast.error('That broadcast is no longer a draft.');
-        router.push(`/broadcasts/${draftId}`);
+        router.push(`/broadcasts/${sourceId}`);
         return;
       }
 
@@ -77,21 +90,21 @@ export default function NewBroadcastPage() {
         .maybeSingle();
       if (cancelled) return;
       if (!tpl) {
-        toast.error('This draft’s template no longer exists — pick a new one.');
+        toast.error('This broadcast’s template no longer exists — pick a new one.');
       } else {
         setTemplate(tpl as MessageTemplate);
       }
 
-      setName(draft.name ?? '');
+      setName(mode === 'duplicate' ? `${draft.name ?? ''} (Copy)`.trim() : draft.name ?? '');
       setVariables((draft.template_variables as Record<string, VariableMapping>) ?? {});
-      setScheduledAt(draft.scheduled_at ?? null);
+      setScheduledAt(mode === 'duplicate' ? null : draft.scheduled_at ?? null);
       setHeaderImageUrl(draft.header_image_url ?? null);
 
       const filter = (draft.audience_filter ?? {}) as { type?: string; tagIds?: string[] };
       if (filter.type === 'all' || filter.type === 'tags') {
         setAudience({ type: filter.type, tagIds: filter.tagIds });
       } else if (filter.type) {
-        toast.message('This draft’s audience filter could not be fully restored — please reselect it.');
+        toast.message('This broadcast’s audience filter could not be fully restored — please reselect it.');
       }
 
       if (draft.button_action) {
@@ -104,16 +117,17 @@ export default function NewBroadcastPage() {
         });
       }
 
-      // Jump straight to Audience — resuming a draft to fix contacts is
-      // the reported need, and the template step would otherwise make
-      // the user click through what's already selected.
-      setCurrentStep(1);
+      // Resuming a draft to fix contacts is the reported need, so jump
+      // straight to Audience; duplicating starts at Template so every
+      // step (including the image/video) gets a chance to be reviewed
+      // or swapped before sending.
+      setCurrentStep(mode === 'draft' ? 1 : 0);
       setHydratingDraft(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [draftId, router]);
+  }, [draftId, duplicateFrom, router]);
 
   // The Image step (T7) only exists for a template with an IMAGE
   // header, inserted between Personalize and Send — by then the
@@ -246,11 +260,15 @@ export default function NewBroadcastPage() {
     <div className="mx-auto max-w-3xl space-y-8">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white">{draftId ? 'Edit Draft' : 'New Broadcast'}</h1>
+        <h1 className="text-2xl font-bold text-white">
+          {draftId ? 'Edit Draft' : duplicateFrom ? 'Duplicate Broadcast' : 'New Broadcast'}
+        </h1>
         <p className="mt-1 text-sm text-slate-400">
           {draftId
             ? 'Update this draft, then send or save it again.'
-            : 'Create and send a broadcast message to your contacts.'}
+            : duplicateFrom
+              ? 'Pre-filled from the original — swap the image, video or any other detail, then send.'
+              : 'Create and send a broadcast message to your contacts.'}
         </p>
       </div>
 

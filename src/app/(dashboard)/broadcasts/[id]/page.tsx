@@ -39,6 +39,7 @@ import {
   Play,
   Ban,
   Pencil,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -377,6 +378,16 @@ export default function BroadcastDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => router.push(`/broadcasts/new?duplicateFrom=${broadcast.id}`)}
+            className="border-slate-700 text-slate-300 hover:bg-slate-800"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Duplicate
+          </Button>
+
           {broadcast.status === 'draft' && (
             <Button
               variant="outline"
