@@ -134,7 +134,7 @@ export async function resolveFrequencyCappedIds(
 
 async function resolveCustomFieldAudience(
   db: SupabaseClient,
-  userId: string,
+  businessId: string,
   filter: CustomFieldFilter,
 ): Promise<Contact[]> {
   const { fieldId, operator, value } = filter;
@@ -157,7 +157,7 @@ async function resolveCustomFieldAudience(
   const { data, error } = await db
     .from('contacts')
     .select('*')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .in('id', contactIds);
   if (error) throw new Error(`Failed to fetch contacts: ${error.message}`);
   return (data ?? []) as Contact[];
@@ -165,13 +165,14 @@ async function resolveCustomFieldAudience(
 
 /**
  * CSV uploads arrive as raw phone/name pairs, not DB rows. Look up
- * each phone against this user's contacts; insert any that don't
+ * each phone against this business's contacts; insert any that don't
  * exist yet; return the resolved set (real contacts.id UUIDs, so
  * broadcast_recipients can FK against them).
  */
 async function upsertCsvContacts(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   csvRows: { phone: string; name?: string }[],
 ): Promise<Contact[]> {
   if (csvRows.length === 0) return [];
@@ -185,7 +186,7 @@ async function upsertCsvContacts(
   const { data: existing, error: lookupErr } = await db
     .from('contacts')
     .select('*')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .in('phone', phones);
   if (lookupErr) throw new Error(`Failed to look up CSV contacts: ${lookupErr.message}`);
 
@@ -194,10 +195,15 @@ async function upsertCsvContacts(
     if (c.phone) byPhone.set(c.phone, c);
   }
 
+  // business_id set explicitly (not left to the trg_set_business_id
+  // insert trigger) so this is correct even for a business with more
+  // than one business_users row — the trigger only derives it off
+  // whichever business `userId` happens to belong to first.
   const missing = phones
     .filter((p) => !byPhone.has(p))
     .map((phone) => ({
       user_id: userId,
+      business_id: businessId,
       phone,
       name: uniqueByPhone.get(phone)?.name ?? null,
     }));
@@ -221,12 +227,13 @@ async function upsertCsvContacts(
 async function resolveCandidates(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   audience: AudienceConfig,
 ): Promise<Contact[]> {
   let contacts: Contact[] = [];
 
   if (audience.type === 'all') {
-    const { data, error } = await db.from('contacts').select('*').eq('user_id', userId);
+    const { data, error } = await db.from('contacts').select('*').eq('business_id', businessId);
     if (error) throw new Error(`Failed to fetch contacts: ${error.message}`);
     contacts = (data ?? []) as Contact[];
   } else if (audience.type === 'tags' && audience.tagIds && audience.tagIds.length > 0) {
@@ -241,15 +248,15 @@ async function resolveCandidates(
       const { data, error } = await db
         .from('contacts')
         .select('*')
-        .eq('user_id', userId)
+        .eq('business_id', businessId)
         .in('id', uniqueContactIds);
       if (error) throw new Error(`Failed to fetch contacts: ${error.message}`);
       contacts = (data ?? []) as Contact[];
     }
   } else if (audience.type === 'custom_field' && audience.customField) {
-    contacts = await resolveCustomFieldAudience(db, userId, audience.customField);
+    contacts = await resolveCustomFieldAudience(db, businessId, audience.customField);
   } else if (audience.type === 'csv' && audience.csvContacts) {
-    contacts = await upsertCsvContacts(db, userId, audience.csvContacts);
+    contacts = await upsertCsvContacts(db, userId, businessId, audience.csvContacts);
   }
 
   if (audience.excludeTagIds && audience.excludeTagIds.length > 0) {
@@ -276,16 +283,27 @@ export interface ResolveAudienceOptions {
  * row. This is a UX/efficiency layer, not the enforcement backstop —
  * the real guard against a crafted direct API call is the fresh
  * per-contactId lookup in src/app/api/whatsapp/broadcast/route.ts.
+ *
+ * `contacts` candidates are scoped by `businessId` (not `userId`) —
+ * contacts is business_id-scoped (migration 034) and a business can
+ * have more than one business_users member, so filtering by whichever
+ * user happens to be sending the broadcast would silently exclude
+ * contacts created/owned under a different member of the same
+ * business. `userId` is still passed through for the parts of this
+ * flow that remain genuinely user_id-scoped (message_templates,
+ * broadcasts, consent_settings — none of those have a business_id
+ * column yet).
  */
 export async function resolveBroadcastAudience(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   audience: AudienceConfig,
   options: ResolveAudienceOptions = {},
 ): Promise<AudiencePartition> {
   const enforceConsent = options.templateCategory === undefined || options.templateCategory === 'Marketing';
 
-  const candidates = await resolveCandidates(db, userId, audience);
+  const candidates = await resolveCandidates(db, userId, businessId, audience);
 
   if (!enforceConsent) {
     return partitionEligibility(candidates, new Set(), false);

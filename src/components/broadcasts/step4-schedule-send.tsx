@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { MessageTemplate } from '@/types';
 import { resolveBroadcastAudience, type AudienceConfig } from '@/lib/broadcasts/audience';
+import { getBusinessIdForUser } from '@/lib/whatsapp/account-resolver';
 import {
   BUTTON_ACTIONS,
   BUTTON_ACTION_LABELS,
@@ -94,6 +95,11 @@ export function Step4ScheduleSend({
           setEstimatedReach(0);
           return;
         }
+        const businessId = await getBusinessIdForUser(supabase, userId).catch(() => null);
+        if (!businessId) {
+          setEstimatedReach(0);
+          return;
+        }
 
         const [{ data: settingsRow }, partition] = await Promise.all([
           supabase
@@ -101,7 +107,7 @@ export function Step4ScheduleSend({
             .select('marketing_rate')
             .eq('user_id', userId)
             .maybeSingle(),
-          resolveBroadcastAudience(supabase, userId, audience, {
+          resolveBroadcastAudience(supabase, userId, businessId, audience, {
             templateCategory: template.category,
           }),
         ]);

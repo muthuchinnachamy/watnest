@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { Contact, MessageTemplate } from '@/types';
+import { getBusinessIdForUser } from '@/lib/whatsapp/account-resolver';
 import {
   resolveBroadcastAudience,
   partitionEligibility,
@@ -38,6 +39,7 @@ function toCounts(partition: AudiencePartition): AudiencePartitionCounts {
 async function fetchCsvBreakdown(
   supabase: ReturnType<typeof createClient>,
   userId: string,
+  businessId: string,
   csvContacts: { phone: string; name?: string }[],
   cap: number,
   enforceConsent: boolean,
@@ -50,7 +52,7 @@ async function fetchCsvBreakdown(
   const { data: existing } = await supabase
     .from('contacts')
     .select('*')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .in('phone', phones);
   const byPhone = new Map((existing ?? []).map((c) => [c.phone as string, c as Contact]));
 
@@ -113,6 +115,11 @@ export function useAudienceBreakdown(
         setBreakdown(null);
         return;
       }
+      const businessId = await getBusinessIdForUser(supabase, userId).catch(() => null);
+      if (!businessId) {
+        setBreakdown(null);
+        return;
+      }
 
       const { data: settingsRow } = await supabase
         .from('consent_settings')
@@ -123,8 +130,8 @@ export function useAudienceBreakdown(
 
       const partition =
         audience.type === 'csv'
-          ? await fetchCsvBreakdown(supabase, userId, audience.csvContacts ?? [], cap, enforceConsent)
-          : await resolveBroadcastAudience(supabase, userId, audience, { templateCategory });
+          ? await fetchCsvBreakdown(supabase, userId, businessId, audience.csvContacts ?? [], cap, enforceConsent)
+          : await resolveBroadcastAudience(supabase, userId, businessId, audience, { templateCategory });
 
       setBreakdown(toCounts(partition));
     } finally {

@@ -7,16 +7,17 @@ import {
   resolveBroadcastAudience,
 } from './audience';
 
-function contact(overrides: Partial<Contact> = {}): Contact {
+function contact(overrides: Partial<Contact> & { business_id?: string } = {}): Contact {
   return {
     id: overrides.id ?? 'c-1',
     user_id: 'user-1',
+    business_id: 'business-1',
     phone: '+919876543210',
     opt_in_status: 'yes',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     ...overrides,
-  };
+  } as Contact;
 }
 
 // ============================================================
@@ -159,6 +160,8 @@ function makeFakeDb(tables: Record<string, unknown[]>) {
 
 const USER = 'user-1';
 const OTHER_USER = 'user-2';
+const BUSINESS = 'business-1';
+const OTHER_BUSINESS = 'business-2';
 
 // ============================================================
 // resolveFrequencyCappedIds — DB-fetching, cap + window edges
@@ -269,21 +272,21 @@ describe('resolveBroadcastAudience', () => {
       broadcast_recipients: [],
     });
 
-    const partition = await resolveBroadcastAudience(db, USER, { type: 'all' }, { templateCategory: 'Marketing' });
+    const partition = await resolveBroadcastAudience(db, USER, BUSINESS, { type: 'all' }, { templateCategory: 'Marketing' });
     expect(partition.eligible.map((c) => c.id)).toEqual(['yes-1']);
     expect(partition.excluded.notOptedIn.map((c) => c.id)).toEqual(['pending-1']);
   });
 
-  it('never leaks another user\'s contacts, even for the "all" audience type', async () => {
+  it('never leaks another business\'s contacts, even for the "all" audience type', async () => {
     const db = makeFakeDb({
-      contacts: [contact({ id: 'mine' }), { ...contact({ id: 'theirs' }), user_id: OTHER_USER }],
+      contacts: [contact({ id: 'mine' }), contact({ id: 'theirs', business_id: OTHER_BUSINESS })],
       consent_settings: [],
       message_templates: [],
       broadcasts: [],
       broadcast_recipients: [],
     });
 
-    const partition = await resolveBroadcastAudience(db, USER, { type: 'all' }, { templateCategory: 'Marketing' });
+    const partition = await resolveBroadcastAudience(db, USER, BUSINESS, { type: 'all' }, { templateCategory: 'Marketing' });
     const allIds = [
       ...partition.eligible,
       ...partition.excluded.notOptedIn,
@@ -291,6 +294,21 @@ describe('resolveBroadcastAudience', () => {
       ...partition.excluded.invalid,
     ].map((c) => c.id);
     expect(allIds).toEqual(['mine']);
+  });
+
+  it('includes a contact created by a different member of the same business (regression: must scope by business_id, not user_id)', async () => {
+    const db = makeFakeDb({
+      contacts: [contact({ id: 'teammates-contact', user_id: OTHER_USER, business_id: BUSINESS })],
+      consent_settings: [],
+      message_templates: [],
+      broadcasts: [],
+      broadcast_recipients: [],
+    });
+
+    // Resolved as USER (a different business_users member than whoever
+    // this contact's user_id/created_by is) — must still see it.
+    const partition = await resolveBroadcastAudience(db, USER, BUSINESS, { type: 'all' }, { templateCategory: 'Marketing' });
+    expect(partition.eligible.map((c) => c.id)).toEqual(['teammates-contact']);
   });
 
   it('does not enforce consent for a non-Marketing template — opted-out contacts become eligible', async () => {
@@ -302,7 +320,7 @@ describe('resolveBroadcastAudience', () => {
       broadcast_recipients: [],
     });
 
-    const partition = await resolveBroadcastAudience(db, USER, { type: 'all' }, { templateCategory: 'Utility' });
+    const partition = await resolveBroadcastAudience(db, USER, BUSINESS, { type: 'all' }, { templateCategory: 'Utility' });
     expect(partition.eligible.map((c) => c.id)).toEqual(['opted-out-1']);
   });
 
@@ -315,7 +333,7 @@ describe('resolveBroadcastAudience', () => {
       broadcast_recipients: [],
     });
 
-    const partition = await resolveBroadcastAudience(db, USER, { type: 'all' });
+    const partition = await resolveBroadcastAudience(db, USER, BUSINESS, { type: 'all' });
     expect(partition.eligible).toHaveLength(0);
     expect(partition.excluded.notOptedIn.map((c) => c.id)).toEqual(['opted-out-1']);
   });
@@ -336,6 +354,7 @@ describe('resolveBroadcastAudience', () => {
     const partition = await resolveBroadcastAudience(
       db,
       USER,
+      BUSINESS,
       { type: 'tags', tagIds: ['tag-vip'] },
       { templateCategory: 'Marketing' },
     );
@@ -355,6 +374,7 @@ describe('resolveBroadcastAudience', () => {
     const partition = await resolveBroadcastAudience(
       db,
       USER,
+      BUSINESS,
       { type: 'all', excludeTagIds: ['tag-blocked'] },
       { templateCategory: 'Marketing' },
     );
@@ -373,7 +393,7 @@ describe('resolveBroadcastAudience', () => {
       ],
     });
 
-    const partition = await resolveBroadcastAudience(db, USER, { type: 'all' }, { templateCategory: 'Marketing' });
+    const partition = await resolveBroadcastAudience(db, USER, BUSINESS, { type: 'all' }, { templateCategory: 'Marketing' });
     expect(partition.excluded.frequencyCapped.map((c) => c.id)).toEqual(['c-1']);
   });
 });

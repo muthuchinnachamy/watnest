@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { MessageTemplate } from '@/types';
+import { getBusinessIdForUser } from '@/lib/whatsapp/account-resolver';
 import { resolveBroadcastAudience, type AudienceConfig } from '@/lib/broadcasts/audience';
 import type { VariableMapping } from '@/lib/broadcasts/variables';
 import type { ButtonActionConfig } from '@/lib/broadcasts/button-actions';
@@ -63,8 +64,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       if (!user) {
         throw new Error('You are not signed in.');
       }
+      const businessId = await getBusinessIdForUser(supabase, user.id);
 
-      const partition = await resolveBroadcastAudience(supabase, user.id, payload.audience, {
+      const partition = await resolveBroadcastAudience(supabase, user.id, businessId, payload.audience, {
         templateCategory: payload.template.category,
       });
       const contacts = partition.eligible;
