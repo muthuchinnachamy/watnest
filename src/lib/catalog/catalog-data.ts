@@ -144,7 +144,7 @@ export async function issueOrReuseCoupon(
   contactId: string,
   now = new Date(),
 ): Promise<CouponResult> {
-  const settings = await resolveConsentSettings(db, userId)
+  const settings = await resolveConsentSettings(db, businessId)
   return getOrCreateCoupon(
     db,
     userId,

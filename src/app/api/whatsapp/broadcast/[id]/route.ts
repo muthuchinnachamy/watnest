@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
 
 type Action = 'pause' | 'resume' | 'cancel'
 
@@ -21,10 +22,12 @@ const TARGET_STATUS: Record<Action, string> = {
 
 /**
  * Pause / resume / cancel a broadcast (T6). Scoped to the caller's
- * own broadcasts via RLS (`broadcasts` policy: `auth.uid() = user_id`)
- * — this route still double-checks ownership explicitly with
- * `.eq('user_id', user.id)` rather than relying on RLS alone, per
- * CLAUDE.md's "Server-side code... must check ownership explicitly."
+ * own business via RLS (`broadcasts` policy: `is_business_member(business_id)`,
+ * migration 034) — this route still double-checks ownership explicitly
+ * with `.eq('business_id', businessId)` rather than relying on RLS
+ * alone, per CLAUDE.md's "Server-side code... must check ownership
+ * explicitly." Scoped by business_id, not user_id: any business_users
+ * member can pause/resume/cancel a broadcast another member created.
  *
  * Pausing stops the worker from claiming that broadcast's rows
  * (claim_broadcast_recipients only matches 'queued'/'sending'/
@@ -50,6 +53,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
+    const businessId = await getBusinessIdForUser(supabase, user.id).catch(() => null)
+    if (!businessId) {
+      return NextResponse.json({ error: 'No business found for this account' }, { status: 400 })
+    }
+
     const body = await request.json().catch(() => null)
     const action = body?.action as unknown
     if (action !== 'pause' && action !== 'resume' && action !== 'cancel') {
@@ -63,7 +71,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       .from('broadcasts')
       .select('id, status')
       .eq('id', id)
-      .eq('user_id', user.id)
+      .eq('business_id', businessId)
       .single()
 
     if (fetchError || !broadcast) {
@@ -84,7 +92,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       .from('broadcasts')
       .update({ status: TARGET_STATUS[action] })
       .eq('id', id)
-      .eq('user_id', user.id)
+      .eq('business_id', businessId)
       .in('status', allowedFrom)
 
     if (updateError) {

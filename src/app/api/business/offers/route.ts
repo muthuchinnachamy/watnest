@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireBusinessAccess, resolveOwnerUserId } from '@/lib/business/access'
+import { requireBusinessAccess } from '@/lib/business/access'
 import { loadOffersSettings, saveOffersSettings, validateOffersInput, OffersValidationError, QrTagTakenError } from '@/lib/business/offers'
 
 const offersSchema = z.object({
@@ -14,17 +14,6 @@ const offersSchema = z.object({
   couponValidityDays: z.number().nullable(),
   qrTag: z.string().nullable(),
 })
-
-/** Resolves the consent_settings owner key for a request — the
- *  caller's own userId when they're the owner, else the target
- *  business's owner (admin path). */
-async function resolveTargetUserId(
-  db: ReturnType<typeof supabaseAdmin>,
-  caller: { userId: string; businessId: string; isPlatformAdmin: boolean },
-): Promise<string | null> {
-  if (!caller.isPlatformAdmin) return caller.userId
-  return resolveOwnerUserId(db, caller.businessId)
-}
 
 /** GET /api/business/offers?businessId=... — M1-4 minimal Offers form. */
 export async function GET(request: NextRequest) {
@@ -43,12 +32,7 @@ export async function GET(request: NextRequest) {
   }
 
   const db = supabaseAdmin()
-  const targetUserId = await resolveTargetUserId(db, caller)
-  if (!targetUserId) {
-    return NextResponse.json({ error: 'This business has no owner to attach Offers settings to.' }, { status: 400 })
-  }
-
-  const settings = await loadOffersSettings(db, targetUserId)
+  const settings = await loadOffersSettings(db, caller.businessId)
   return NextResponse.json({ settings })
 }
 
@@ -84,13 +68,8 @@ export async function POST(request: NextRequest) {
   }
 
   const db = supabaseAdmin()
-  const targetUserId = await resolveTargetUserId(db, caller)
-  if (!targetUserId) {
-    return NextResponse.json({ error: 'This business has no owner to attach Offers settings to.' }, { status: 400 })
-  }
-
   try {
-    await saveOffersSettings(db, targetUserId, settings)
+    await saveOffersSettings(db, caller.userId, caller.businessId, settings)
   } catch (err) {
     if (err instanceof QrTagTakenError) {
       return NextResponse.json({ error: err.message }, { status: 409 })

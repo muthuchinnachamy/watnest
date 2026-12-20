@@ -78,12 +78,12 @@ const RECEIVED_STATUSES = ['sent', 'delivered', 'read', 'replied'];
 /**
  * Contact ids that have received >= `cap` Marketing-category
  * broadcasts in the rolling 7-day window ending at `now`. Scoped to
- * `userId` explicitly throughout (never relies solely on RLS) so this
- * stays correct even if ever called with a service-role client.
+ * `businessId` explicitly throughout (never relies solely on RLS) so
+ * this stays correct even if ever called with a service-role client.
  */
 export async function resolveFrequencyCappedIds(
   db: SupabaseClient,
-  userId: string,
+  businessId: string,
   contactIds: string[],
   cap: number,
   now: Date = new Date(),
@@ -95,7 +95,7 @@ export async function resolveFrequencyCappedIds(
   const { data: marketingTemplates } = await db
     .from('message_templates')
     .select('name')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .eq('category', 'Marketing');
   const marketingNames = [...new Set((marketingTemplates ?? []).map((t) => t.name as string))];
   if (marketingNames.length === 0) return new Set();
@@ -103,7 +103,7 @@ export async function resolveFrequencyCappedIds(
   const { data: recentBroadcasts } = await db
     .from('broadcasts')
     .select('id')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .in('template_name', marketingNames)
     .gte('created_at', windowStart);
   const broadcastIds = (recentBroadcasts ?? []).map((b) => b.id as string);
@@ -284,15 +284,13 @@ export interface ResolveAudienceOptions {
  * the real guard against a crafted direct API call is the fresh
  * per-contactId lookup in src/app/api/whatsapp/broadcast/route.ts.
  *
- * `contacts` candidates are scoped by `businessId` (not `userId`) —
- * contacts is business_id-scoped (migration 034) and a business can
- * have more than one business_users member, so filtering by whichever
- * user happens to be sending the broadcast would silently exclude
- * contacts created/owned under a different member of the same
- * business. `userId` is still passed through for the parts of this
- * flow that remain genuinely user_id-scoped (message_templates,
- * broadcasts, consent_settings — none of those have a business_id
- * column yet).
+ * Every table this touches — contacts, message_templates, broadcasts,
+ * consent_settings — is business_id-scoped (migrations 033/034), and
+ * all of it is scoped by `businessId` here, not `userId`: filtering by
+ * whichever user happens to be sending the broadcast would silently
+ * exclude/mismatch data owned by a different business_users member of
+ * the same business. `userId` is passed through only for the one spot
+ * that still needs a created-by value: upsertCsvContacts' contacts.insert.
  */
 export async function resolveBroadcastAudience(
   db: SupabaseClient,
@@ -312,7 +310,7 @@ export async function resolveBroadcastAudience(
   const { data: settingsRow } = await db
     .from('consent_settings')
     .select('broadcast_frequency_cap')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .maybeSingle();
   const cap = settingsRow?.broadcast_frequency_cap ?? DEFAULT_FREQUENCY_CAP;
 
@@ -321,7 +319,7 @@ export async function resolveBroadcastAudience(
     .map((c) => c.id);
   const frequencyCappedIds = await resolveFrequencyCappedIds(
     db,
-    userId,
+    businessId,
     optedInIds,
     cap,
     options.now,

@@ -34,7 +34,7 @@ function fromLines(text: string): string[] {
 export function ConsentSettingsPanel() {
   const supabase = createClient();
   const { user, loading: authLoading } = useAuth();
-  const { businessId } = useBusinessRole();
+  const { businessId, loading: businessRoleLoading } = useBusinessRole();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -54,12 +54,12 @@ export function ConsentSettingsPanel() {
   const [sendRate, setSendRate] = useState('10');
 
   const fetchSettings = useCallback(
-    async (userId: string) => {
+    async (businessId: string) => {
       setLoading(true);
       const { data } = await supabase
         .from('consent_settings')
         .select('*')
-        .eq('user_id', userId)
+        .eq('business_id', businessId)
         .maybeSingle();
 
       setOptOutKeywords(toLines(data?.opt_out_keywords));
@@ -81,20 +81,20 @@ export function ConsentSettingsPanel() {
   );
 
   useEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      // Terminal "no session" branch, not a cascading re-render — there's
-      // no user to fetch settings for, so this is the only state update
-      // this effect will ever make on this path.
+    if (authLoading || businessRoleLoading) return;
+    if (!user || !businessId) {
+      // Terminal "no session"/"no business yet" branch, not a cascading
+      // re-render — there's nothing to fetch settings for, so this is
+      // the only state update this effect will ever make on this path.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setLoading(false);
       return;
     }
-    fetchSettings(user.id);
-  }, [authLoading, user, fetchSettings]);
+    fetchSettings(businessId);
+  }, [authLoading, businessRoleLoading, user, businessId, fetchSettings]);
 
   async function handleSave() {
-    if (!user) return;
+    if (!user || !businessId) return;
 
     const parsedCap = Number.parseInt(frequencyCap, 10);
     if (!Number.isFinite(parsedCap) || parsedCap < 0) {
@@ -132,7 +132,7 @@ export function ConsentSettingsPanel() {
         marketing_rate: parsedRate,
         send_rate_per_second: parsedSendRate,
       },
-      { onConflict: 'user_id' }
+      { onConflict: 'business_id' }
     );
 
     if (error) {

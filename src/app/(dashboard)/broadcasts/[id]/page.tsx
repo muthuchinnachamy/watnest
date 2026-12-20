@@ -38,6 +38,7 @@ import {
   Pause,
   Play,
   Ban,
+  Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -376,6 +377,18 @@ export default function BroadcastDetailPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {broadcast.status === 'draft' && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => router.push(`/broadcasts/new?draftId=${broadcast.id}`)}
+              className="border-slate-700 text-slate-300 hover:bg-slate-800"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Edit Draft
+            </Button>
+          )}
+
           {/* Pause/Resume/Cancel — only meaningful while the worker
               could still touch this broadcast's queue. */}
           {broadcast.status === 'paused' ? (

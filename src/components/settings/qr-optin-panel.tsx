@@ -69,34 +69,34 @@ export function QrOptInPanel() {
     async (userId: string) => {
       setLoading(true);
 
-      const [membershipRes, settingsRes, healthRes] = await Promise.all([
-        // Phase 1 — business_name moved from whatsapp_config to
-        // businesses.name; both tables' RLS let a member read their
-        // own business's row directly.
-        supabase
-          .from('business_users')
-          .select('business_id')
-          .eq('user_id', userId)
-          .maybeSingle(),
-        supabase
-          .from('consent_settings')
-          .select('standee_headline_en, standee_headline_ta')
-          .eq('user_id', userId)
-          .maybeSingle(),
+      // Phase 1 — business_name moved from whatsapp_config to
+      // businesses.name; both tables' RLS let a member read their
+      // own business's row directly. Resolved first (not in the
+      // Promise.all below) because consent_settings is keyed by
+      // business_id, not user_id (migration 033/034).
+      const { data: membership } = await supabase
+        .from('business_users')
+        .select('business_id')
+        .eq('user_id', userId)
+        .maybeSingle();
+      const resolvedBusinessId = membership?.business_id ?? null;
+
+      const [bizRes, settingsRes, healthRes] = await Promise.all([
+        resolvedBusinessId
+          ? supabase.from('businesses').select('name').eq('id', resolvedBusinessId).maybeSingle()
+          : Promise.resolve({ data: null }),
+        resolvedBusinessId
+          ? supabase
+              .from('consent_settings')
+              .select('standee_headline_en, standee_headline_ta')
+              .eq('business_id', resolvedBusinessId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
         fetch('/api/whatsapp/config', { method: 'GET' }).then((r) => r.json()).catch(() => null),
       ]);
 
-      let businessNameValue = '';
-      if (membershipRes.data?.business_id) {
-        const { data: biz } = await supabase
-          .from('businesses')
-          .select('name')
-          .eq('id', membershipRes.data.business_id)
-          .maybeSingle();
-        businessNameValue = biz?.name ?? '';
-      }
-      setBusinessName(businessNameValue);
-      setBusinessId(membershipRes.data?.business_id ?? null);
+      setBusinessName(bizRes.data?.name ?? '');
+      setBusinessId(resolvedBusinessId);
       setHeadlineEn(settingsRes.data?.standee_headline_en ?? '');
       setHeadlineTa(settingsRes.data?.standee_headline_ta ?? '');
 
@@ -145,7 +145,7 @@ export function QrOptInPanel() {
   }, [waLink]);
 
   async function handleSaveHeadline() {
-    if (!user) return;
+    if (!user || !businessId) return;
     setSaving(true);
     const { error } = await supabase.from('consent_settings').upsert(
       {
@@ -154,7 +154,7 @@ export function QrOptInPanel() {
         standee_headline_en: headlineEn.trim() || null,
         standee_headline_ta: headlineTa.trim() || null,
       },
-      { onConflict: 'user_id' },
+      { onConflict: 'business_id' },
     );
     if (error) {
       toast.error('Failed to save standee headline');

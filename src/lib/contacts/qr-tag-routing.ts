@@ -1,13 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { resolveBusinessIdForOwner } from '@/lib/business/access'
 import { buildQrLink } from '@/lib/business/offers'
 
 /**
  * Resolves who, if anyone, owns a given "OFFERS #<tag>" tag — qr_tag
  * is globally unique across every business's consent_settings row
- * (migration 027), so this lookup is a single query plus the same
- * user_id -> business_id translation the Offers API uses in reverse
- * (src/lib/business/access.ts's resolveOwnerUserId).
+ * (migration 027), and consent_settings carries business_id directly
+ * (migration 033/034), so this is a single lookup.
  */
 export interface QrTagOwner {
   userId: string
@@ -21,13 +19,11 @@ export interface QrTagOwner {
 export async function findQrTagOwner(db: SupabaseClient, tag: string): Promise<QrTagOwner | null> {
   const { data: settingsRow } = await db
     .from('consent_settings')
-    .select('user_id')
+    .select('user_id, business_id')
     .eq('qr_tag', tag)
     .maybeSingle()
-  const ownerUserId = (settingsRow as { user_id: string } | null)?.user_id
-  if (!ownerUserId) return null
-
-  const businessId = await resolveBusinessIdForOwner(db, ownerUserId)
+  const row = settingsRow as { user_id: string; business_id: string } | null
+  const businessId = row?.business_id
   if (!businessId) return null
 
   const { data: business } = await db.from('businesses').select('name').eq('id', businessId).maybeSingle()
@@ -39,7 +35,7 @@ export async function findQrTagOwner(db: SupabaseClient, tag: string): Promise<Q
     .maybeSingle()
 
   return {
-    userId: ownerUserId,
+    userId: row.user_id,
     businessId,
     businessName: (business as { name: string } | null)?.name || 'this business',
     displayPhoneDigits: (account as { display_phone: string | null } | null)?.display_phone?.replace(/\D/g, '') || null,

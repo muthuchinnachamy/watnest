@@ -171,8 +171,8 @@ describe('resolveFrequencyCappedIds', () => {
 
   function baseTables(overrides: Partial<Record<string, Row[]>> = {}) {
     return {
-      message_templates: [{ user_id: USER, name: 'Diwali Sale', category: 'Marketing' }],
-      broadcasts: [{ id: 'b-1', user_id: USER, template_name: 'Diwali Sale', created_at: now.toISOString() }],
+      message_templates: [{ business_id: BUSINESS, name: 'Diwali Sale', category: 'Marketing' }],
+      broadcasts: [{ id: 'b-1', business_id: BUSINESS, template_name: 'Diwali Sale', created_at: now.toISOString() }],
       broadcast_recipients: [],
       ...overrides,
     };
@@ -180,13 +180,13 @@ describe('resolveFrequencyCappedIds', () => {
 
   it('returns empty when there are no contactIds to check', async () => {
     const db = makeFakeDb(baseTables());
-    const result = await resolveFrequencyCappedIds(db, USER, [], 2, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, [], 2, now);
     expect(result.size).toBe(0);
   });
 
   it('returns empty when the account has no Marketing templates', async () => {
     const db = makeFakeDb(baseTables({ message_templates: [] }));
-    const result = await resolveFrequencyCappedIds(db, USER, ['c-1'], 2, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, ['c-1'], 2, now);
     expect(result.size).toBe(0);
   });
 
@@ -200,7 +200,7 @@ describe('resolveFrequencyCappedIds', () => {
         ],
       }),
     );
-    const result = await resolveFrequencyCappedIds(db, USER, ['c-1'], 1, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, ['c-1'], 1, now);
     expect(result.has('c-1')).toBe(false);
   });
 
@@ -214,7 +214,7 @@ describe('resolveFrequencyCappedIds', () => {
         ],
       }),
     );
-    const result = await resolveFrequencyCappedIds(db, USER, ['at-cap', 'below-cap'], 2, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, ['at-cap', 'below-cap'], 2, now);
     expect(result.has('at-cap')).toBe(true);
     expect(result.has('below-cap')).toBe(false);
   });
@@ -223,11 +223,11 @@ describe('resolveFrequencyCappedIds', () => {
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const db = makeFakeDb(
       baseTables({
-        broadcasts: [{ id: 'b-old', user_id: USER, template_name: 'Diwali Sale', created_at: sevenDaysAgo }],
+        broadcasts: [{ id: 'b-old', business_id: BUSINESS, template_name: 'Diwali Sale', created_at: sevenDaysAgo }],
         broadcast_recipients: [{ broadcast_id: 'b-old', contact_id: 'c-1', status: 'sent' }],
       }),
     );
-    const result = await resolveFrequencyCappedIds(db, USER, ['c-1'], 1, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, ['c-1'], 1, now);
     expect(result.has('c-1')).toBe(true);
   });
 
@@ -235,23 +235,23 @@ describe('resolveFrequencyCappedIds', () => {
     const eightDaysAgo = new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000).toISOString();
     const db = makeFakeDb(
       baseTables({
-        broadcasts: [{ id: 'b-old', user_id: USER, template_name: 'Diwali Sale', created_at: eightDaysAgo }],
+        broadcasts: [{ id: 'b-old', business_id: BUSINESS, template_name: 'Diwali Sale', created_at: eightDaysAgo }],
         broadcast_recipients: [{ broadcast_id: 'b-old', contact_id: 'c-1', status: 'sent' }],
       }),
     );
-    const result = await resolveFrequencyCappedIds(db, USER, ['c-1'], 1, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, ['c-1'], 1, now);
     expect(result.has('c-1')).toBe(false);
   });
 
   it('ignores Utility-category broadcasts — only Marketing counts toward the cap', async () => {
     const db = makeFakeDb(
       baseTables({
-        message_templates: [{ user_id: USER, name: 'OTP Code', category: 'Utility' }],
-        broadcasts: [{ id: 'b-1', user_id: USER, template_name: 'OTP Code', created_at: now.toISOString() }],
+        message_templates: [{ business_id: BUSINESS, name: 'OTP Code', category: 'Utility' }],
+        broadcasts: [{ id: 'b-1', business_id: BUSINESS, template_name: 'OTP Code', created_at: now.toISOString() }],
         broadcast_recipients: [{ broadcast_id: 'b-1', contact_id: 'c-1', status: 'sent' }],
       }),
     );
-    const result = await resolveFrequencyCappedIds(db, USER, ['c-1'], 1, now);
+    const result = await resolveFrequencyCappedIds(db, BUSINESS, ['c-1'], 1, now);
     expect(result.has('c-1')).toBe(false);
   });
 });
@@ -266,7 +266,7 @@ describe('resolveBroadcastAudience', () => {
         contact({ id: 'yes-1' }),
         contact({ id: 'pending-1', opt_in_status: 'pending' }),
       ],
-      consent_settings: [{ user_id: USER, broadcast_frequency_cap: 2 }],
+      consent_settings: [{ business_id: BUSINESS, broadcast_frequency_cap: 2 }],
       message_templates: [],
       broadcasts: [],
       broadcast_recipients: [],
@@ -381,12 +381,12 @@ describe('resolveBroadcastAudience', () => {
     expect(partition.eligible.map((c) => c.id).sort()).toEqual(['kept']);
   });
 
-  it('falls back to a frequency cap of 2 when consent_settings has no row for this user', async () => {
+  it('falls back to a frequency cap of 2 when consent_settings has no row for this business', async () => {
     const db = makeFakeDb({
       contacts: [contact({ id: 'c-1' })],
       consent_settings: [],
-      message_templates: [{ user_id: USER, name: 'Sale', category: 'Marketing' }],
-      broadcasts: [{ id: 'b-1', user_id: USER, template_name: 'Sale', created_at: new Date().toISOString() }],
+      message_templates: [{ business_id: BUSINESS, name: 'Sale', category: 'Marketing' }],
+      broadcasts: [{ id: 'b-1', business_id: BUSINESS, template_name: 'Sale', created_at: new Date().toISOString() }],
       broadcast_recipients: [
         { broadcast_id: 'b-1', contact_id: 'c-1', status: 'sent' },
         { broadcast_id: 'b-1', contact_id: 'c-1', status: 'sent' },

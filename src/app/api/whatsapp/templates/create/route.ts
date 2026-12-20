@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireBusinessAccess, resolveOwnerUserId } from '@/lib/business/access'
+import { requireBusinessAccess } from '@/lib/business/access'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { createCustomTemplate, normalizeTemplateName, type CustomTemplateInput } from '@/lib/whatsapp/custom-template'
 
@@ -63,13 +63,6 @@ export async function POST(request: NextRequest) {
   }
 
   const admin = supabaseAdmin()
-
-  // message_templates is user_id-scoped (not business_id-scoped) —
-  // same admin-path translation as the sync route.
-  const targetUserId = caller.isPlatformAdmin ? await resolveOwnerUserId(admin, caller.businessId) : caller.userId
-  if (!targetUserId) {
-    return NextResponse.json({ error: 'This business has no owner to attach templates to.' }, { status: 400 })
-  }
 
   let wabaId: string
   let accessToken: string
@@ -135,7 +128,7 @@ export async function POST(request: NextRequest) {
   }
 
   const row = {
-    user_id: targetUserId,
+    user_id: caller.userId,
     business_id: caller.businessId,
     waba_id: wabaId,
     name,

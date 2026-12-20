@@ -32,16 +32,8 @@ export async function GET() {
   }
   const businessId = own.business_id as string
 
-  const { data: ownerRow } = await supabase
-    .from('business_users')
-    .select('user_id')
-    .eq('business_id', businessId)
-    .eq('role', 'owner')
-    .maybeSingle()
-  const ownerUserId = (ownerRow?.user_id as string | undefined) ?? user.id
-
   const db = supabaseAdmin()
-  const signals = await loadOnboardingChecklistSignals(db, businessId, ownerUserId)
+  const signals = await loadOnboardingChecklistSignals(db, businessId)
 
   return NextResponse.json({ checklist: buildOnboardingChecklist(signals) })
 }

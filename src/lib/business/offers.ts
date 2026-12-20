@@ -2,13 +2,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
  * M1-4's minimal Offers form (M1-3's full redemption flow is
- * postponed). Persists into the same per-account consent_settings row
+ * postponed). Persists into the same per-business consent_settings row
  * the coupon/QR-optin flow already reads (see
  * src/lib/contacts/consent-settings.ts, src/lib/contacts/qr-optin-webhook.ts)
- * — keyed by the business owner's user_id, same as every other
- * consent_settings field, not by business_id (consent_settings
- * predates Phase 1's business_id model and hasn't been migrated —
- * see CLAUDE.md's Phase 1 scope note).
+ * — keyed by business_id (migration 033/034), one row per business
+ * regardless of which business_users member last touched the form.
  */
 
 export type WelcomeOfferType = 'amount_off' | 'percent_off'
@@ -91,11 +89,11 @@ interface ConsentSettingsOfferRow {
   qr_tag: string | null
 }
 
-export async function loadOffersSettings(db: SupabaseClient, userId: string): Promise<OffersSettings> {
+export async function loadOffersSettings(db: SupabaseClient, businessId: string): Promise<OffersSettings> {
   const { data } = await db
     .from('consent_settings')
     .select('welcome_offer_enabled, welcome_offer_type, welcome_offer_value, coupon_prefix, coupon_validity_days, qr_tag')
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .maybeSingle()
 
   const row = data as ConsentSettingsOfferRow | null
@@ -110,19 +108,24 @@ export async function loadOffersSettings(db: SupabaseClient, userId: string): Pr
 }
 
 /**
- * Upserts the Offers fields into the caller's consent_settings row.
+ * Upserts the Offers fields into the business's consent_settings row.
  * qr_tag has a global partial-unique index (migration 027) — a unique
  * violation on it is translated into QrTagTakenError rather than a
- * raw Postgres error reaching the UI.
+ * raw Postgres error reaching the UI. `userId` is written as
+ * created_by/last-touched-by only — business_id (migration 033/034,
+ * with its own UNIQUE constraint — see migration 047) is the actual
+ * upsert key, so any business_users member can edit the same row.
  */
 export async function saveOffersSettings(
   db: SupabaseClient,
   userId: string,
+  businessId: string,
   settings: OffersSettings,
 ): Promise<void> {
   const { error } = await db.from('consent_settings').upsert(
     {
       user_id: userId,
+      business_id: businessId,
       welcome_offer_enabled: settings.welcomeOfferEnabled,
       welcome_offer_type: settings.welcomeOfferType,
       welcome_offer_value: settings.welcomeOfferValue,
@@ -131,7 +134,7 @@ export async function saveOffersSettings(
       qr_tag: settings.qrTag,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: 'user_id' },
+    { onConflict: 'business_id' },
   )
   if (error) {
     if (error.code === '23505' && settings.qrTag) {

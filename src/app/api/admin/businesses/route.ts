@@ -33,12 +33,12 @@ async function requireAdmin(): Promise<{ id: string; email: string } | null> {
  * GET /api/admin/businesses
  *
  * Platform-admin-only: every business, its owner, its default
- * WhatsApp account, and (via the service-role client, since
- * contacts/conversations stay strictly user_id-scoped and were never
- * given an admin RLS carve-out) that owner's opt-in count and latest
- * broadcast. The admin check happens here explicitly — this route is
- * the boundary that keeps a shop owner from ever seeing another
- * business's data, not an RLS policy on contacts itself.
+ * WhatsApp account, and (via the service-role client, since business
+ * RLS was never given an admin carve-out) that business's opt-in
+ * count and latest broadcast. The admin check happens here
+ * explicitly — this route is the boundary that keeps a shop owner
+ * from ever seeing another business's data, not an RLS policy on
+ * contacts itself.
  */
 export async function GET() {
   const admin = await requireAdmin()
@@ -77,22 +77,20 @@ export async function GET() {
       const ownerProfile = ownerUserId ? profileByUserId.get(ownerUserId) : undefined
       const account = accountByBusiness.get(biz.id as string)
 
-      const [{ count: optInCount }, { data: lastBroadcast }] = ownerUserId
-        ? await Promise.all([
-            db
-              .from('contacts')
-              .select('id', { count: 'exact', head: true })
-              .eq('user_id', ownerUserId)
-              .eq('opt_in_status', 'yes'),
-            db
-              .from('broadcasts')
-              .select('created_at')
-              .eq('user_id', ownerUserId)
-              .order('created_at', { ascending: false })
-              .limit(1)
-              .maybeSingle(),
-          ])
-        : [{ count: 0 }, { data: null }]
+      const [{ count: optInCount }, { data: lastBroadcast }] = await Promise.all([
+        db
+          .from('contacts')
+          .select('id', { count: 'exact', head: true })
+          .eq('business_id', biz.id)
+          .eq('opt_in_status', 'yes'),
+        db
+          .from('broadcasts')
+          .select('created_at')
+          .eq('business_id', biz.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ])
 
       return {
         id: biz.id,

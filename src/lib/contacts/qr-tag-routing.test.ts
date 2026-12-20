@@ -10,10 +10,19 @@ function makeFakeDb(opts: {
 }) {
   const from = (table: string) => {
     if (table === 'consent_settings') {
-      return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: opts.qrTagOwnerUserId ? { user_id: opts.qrTagOwnerUserId } : null, error: null }) }) }) }
-    }
-    if (table === 'business_users') {
-      return { select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: opts.businessIdForOwner ? { business_id: opts.businessIdForOwner } : null, error: null }) }) }) }) }
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data:
+                opts.qrTagOwnerUserId && opts.businessIdForOwner
+                  ? { user_id: opts.qrTagOwnerUserId, business_id: opts.businessIdForOwner }
+                  : null,
+              error: null,
+            }),
+          }),
+        }),
+      }
     }
     if (table === 'businesses') {
       return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: opts.businessName ? { name: opts.businessName } : null, error: null }) }) }) }

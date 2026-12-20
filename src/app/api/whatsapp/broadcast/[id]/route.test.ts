@@ -2,8 +2,16 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   user: { id: 'user-1' } as { id: string } | null,
-  broadcasts: [] as { id: string; user_id: string; status: string }[],
+  businessId: 'business-1' as string | null,
+  broadcasts: [] as { id: string; business_id: string; status: string }[],
   recipients: [] as { id: string; broadcast_id: string; status: string; error_message?: string }[],
+}));
+
+vi.mock('@/lib/whatsapp/account-resolver', () => ({
+  getBusinessIdForUser: async () => {
+    if (!state.businessId) throw new Error('no business');
+    return state.businessId;
+  },
 }));
 
 interface Row {
@@ -107,7 +115,8 @@ function call(id: string, body: unknown) {
 
 beforeEach(() => {
   state.user = { id: 'user-1' };
-  state.broadcasts = [{ id: 'b-1', user_id: 'user-1', status: 'sending' }];
+  state.businessId = 'business-1';
+  state.broadcasts = [{ id: 'b-1', business_id: 'business-1', status: 'sending' }];
   state.recipients = [
     { id: 'rec-1', broadcast_id: 'b-1', status: 'queued' },
     { id: 'rec-2', broadcast_id: 'b-1', status: 'sending' },
@@ -158,10 +167,17 @@ describe('PATCH /api/whatsapp/broadcast/[id] — pause/resume/cancel', () => {
     expect(res.status).toBe(409);
   });
 
-  it('returns 404 for a broadcast belonging to a different user', async () => {
-    state.broadcasts[0].user_id = 'someone-else';
+  it('returns 404 for a broadcast belonging to a different business', async () => {
+    state.broadcasts[0].business_id = 'someone-elses-business';
     const res = await call('b-1', { action: 'pause' });
     expect(res.status).toBe(404);
+  });
+
+  it('allows a different member of the SAME business to pause a broadcast they did not create', async () => {
+    state.user = { id: 'teammate-2' };
+    const res = await call('b-1', { action: 'pause' });
+    expect(res.status).toBe(200);
+    expect(state.broadcasts[0].status).toBe('paused');
   });
 
   it('returns 404 for a non-existent broadcast id', async () => {

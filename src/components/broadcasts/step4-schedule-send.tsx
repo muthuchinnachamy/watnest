@@ -105,7 +105,7 @@ export function Step4ScheduleSend({
           supabase
             .from('consent_settings')
             .select('marketing_rate')
-            .eq('user_id', userId)
+            .eq('business_id', businessId)
             .maybeSingle(),
           resolveBroadcastAudience(supabase, userId, businessId, audience, {
             templateCategory: template.category,

@@ -54,8 +54,6 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     email: profileByUserId.get(r.user_id as string)?.email ?? null,
   }))
 
-  const ownerUserId = members.find((m) => m.role === 'owner')?.user_id as string | undefined
-
   const { data: account } = await db
     .from('whatsapp_accounts')
     .select('phone_number_id, display_name, status, token_source, is_default')
@@ -63,9 +61,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     .eq('is_default', true)
     .maybeSingle()
 
-  const checklist = ownerUserId
-    ? buildOnboardingChecklist(await loadOnboardingChecklistSignals(db, businessId, ownerUserId))
-    : buildOnboardingChecklist({ numberConnected: false, approvedTemplateCount: 0, optInCount: 0, broadcastCount: 0 })
+  const checklist = buildOnboardingChecklist(await loadOnboardingChecklistSignals(db, businessId))
 
   const { data: auditLog } = await db
     .from('audit_log')

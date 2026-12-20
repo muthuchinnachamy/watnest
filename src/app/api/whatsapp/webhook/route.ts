@@ -969,7 +969,7 @@ async function processMessage(
     // prospect flow's own structured checks — including while a free-
     // text step (name/business name/area) is open, which would
     // otherwise swallow "STOP" as if it were the literal answer.
-    const consentSettings = await resolveConsentSettings(supabaseAdmin(), userId)
+    const consentSettings = await resolveConsentSettings(supabaseAdmin(), config.business_id)
     const consentClassification = classifyConsentKeyword(contentText, consentSettings.keywords)
 
     // "START" restarts the whole guided prospect flow from Step 2
@@ -1057,7 +1057,7 @@ async function processMessage(
       const tag = qrMatch?.source ?? null
       const tagOwner = tag ? await findQrTagOwner(supabaseAdmin(), tag) : null
 
-      if (tagOwner && tagOwner.userId !== userId) {
+      if (tagOwner && tagOwner.businessId !== config.business_id) {
         const text = buildForeignTagReplyText(tagOwner, tag as string)
         await engineSendText({ userId, conversationId: conversation.id, contactId: contactRecord.id, text }).catch(
           (err) => console.error('[qr-tag] foreign-tag reply failed:', err instanceof Error ? err.message : err),
@@ -1065,7 +1065,7 @@ async function processMessage(
         return
       }
 
-      const ownsTag = tag !== null && tagOwner?.userId === userId
+      const ownsTag = tag !== null && tagOwner?.businessId === config.business_id
 
       // "OFFERS #demo" / "#expo" / "#paper" / "#web" are Watnest's own
       // lead-gen QR sources (standee, flyer, trade-expo badge, website

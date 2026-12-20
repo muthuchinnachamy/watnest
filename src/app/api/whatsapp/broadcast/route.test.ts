@@ -6,8 +6,8 @@ import { __resetRateLimitForTests } from '@/lib/rate-limit';
 // be initialized yet when the factory runs.
 const state = vi.hoisted(() => ({
   user: { id: 'user-1' } as { id: string } | null,
-  contacts: [] as { id: string; user_id: string }[],
-  consentSettings: null as { send_rate_per_second: number; user_id: string } | null,
+  contacts: [] as { id: string; user_id: string; business_id: string }[],
+  consentSettings: null as { send_rate_per_second: number; business_id: string } | null,
   insertedRecipients: [] as Record<string, unknown>[],
   failRecipientInsert: false,
   broadcasts: [] as Record<string, unknown>[],
@@ -139,9 +139,10 @@ function makeRequest(body: unknown): Request {
   });
 }
 
-const CONTACT_A = { id: '11111111-1111-4111-8111-111111111111', user_id: 'user-1' };
-const CONTACT_B = { id: '22222222-2222-4222-8222-222222222222', user_id: 'user-1' };
-const FOREIGN_CONTACT = { id: '99999999-9999-4999-8999-999999999999', user_id: 'someone-else' };
+const CONTACT_A = { id: '11111111-1111-4111-8111-111111111111', user_id: 'user-1', business_id: 'business-1' };
+const CONTACT_B = { id: '22222222-2222-4222-8222-222222222222', user_id: 'user-1', business_id: 'business-1' };
+// A different business's contact — never resolves for this (business-1) caller.
+const FOREIGN_CONTACT = { id: '99999999-9999-4999-8999-999999999999', user_id: 'someone-else', business_id: 'business-2' };
 
 beforeEach(() => {
   __resetRateLimitForTests();
@@ -219,8 +220,8 @@ describe('POST /api/whatsapp/broadcast — T6 queue-and-return', () => {
     expect(state.broadcasts[0].scheduled_at).toBeNull();
   });
 
-  it('drops a contactId that does not belong to this user, keeping the rest', async () => {
-    state.contacts = [CONTACT_A]; // FOREIGN_CONTACT never resolves for this user
+  it('drops a contactId that does not belong to this business, keeping the rest', async () => {
+    state.contacts = [CONTACT_A]; // FOREIGN_CONTACT never resolves for this business
     const res = await POST(
       makeRequest({
         name: 'x',
@@ -244,7 +245,7 @@ describe('POST /api/whatsapp/broadcast — T6 queue-and-return', () => {
   });
 
   it('snapshots rate_per_second from consent_settings, clamped to the 1-20 hard range', async () => {
-    state.consentSettings = { send_rate_per_second: 999, user_id: 'user-1' };
+    state.consentSettings = { send_rate_per_second: 999, business_id: 'business-1' };
     await POST(
       makeRequest({ name: 'x', template_name: 'offer_template', contactIds: [CONTACT_A.id] }),
     );

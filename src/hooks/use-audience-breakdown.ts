@@ -71,7 +71,7 @@ async function fetchCsvBreakdown(
   if (!enforceConsent) return partitionEligibility(candidates, new Set(), false);
 
   const optedInIds = candidates.filter((c) => c.opt_in_status === 'yes').map((c) => c.id);
-  const frequencyCappedIds = await resolveFrequencyCappedIds(supabase, userId, optedInIds, cap);
+  const frequencyCappedIds = await resolveFrequencyCappedIds(supabase, businessId, optedInIds, cap);
   return partitionEligibility(candidates, frequencyCappedIds, true);
 }
 
@@ -124,7 +124,7 @@ export function useAudienceBreakdown(
       const { data: settingsRow } = await supabase
         .from('consent_settings')
         .select('broadcast_frequency_cap')
-        .eq('user_id', userId)
+        .eq('business_id', businessId)
         .maybeSingle();
       const cap = settingsRow?.broadcast_frequency_cap ?? 2;
 

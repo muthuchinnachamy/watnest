@@ -74,25 +74,25 @@ describe('buildOnboardingChecklist', () => {
 describe('loadOnboardingChecklistSignals', () => {
   it('numberConnected is true for an uppercase CONNECTED status (Meta\'s own casing)', async () => {
     const db = fakeDb({ data: { status: 'CONNECTED', waba_id: null }, error: null });
-    const signals = await loadOnboardingChecklistSignals(db, 'biz-A', 'user-1');
+    const signals = await loadOnboardingChecklistSignals(db, 'biz-A');
     expect(signals.numberConnected).toBe(true);
   });
 
   it('numberConnected is true for a lowercase connected status (manual-connect casing)', async () => {
     const db = fakeDb({ data: { status: 'connected', waba_id: null }, error: null });
-    const signals = await loadOnboardingChecklistSignals(db, 'biz-A', 'user-1');
+    const signals = await loadOnboardingChecklistSignals(db, 'biz-A');
     expect(signals.numberConnected).toBe(true);
   });
 
   it('numberConnected is false when there is no default whatsapp_accounts row', async () => {
     const db = fakeDb({ data: null, error: null });
-    const signals = await loadOnboardingChecklistSignals(db, 'biz-A', 'user-1');
+    const signals = await loadOnboardingChecklistSignals(db, 'biz-A');
     expect(signals.numberConnected).toBe(false);
   });
 
   it('numberConnected is false for a disconnected account', async () => {
     const db = fakeDb({ data: { status: 'disconnected', waba_id: null }, error: null });
-    const signals = await loadOnboardingChecklistSignals(db, 'biz-A', 'user-1');
+    const signals = await loadOnboardingChecklistSignals(db, 'biz-A');
     expect(signals.numberConnected).toBe(false);
   });
 });

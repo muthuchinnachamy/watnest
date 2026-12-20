@@ -111,23 +111,24 @@ interface ConsentSettingsRow {
 }
 
 /**
- * Loads the per-account consent_settings row (migration 015) and
- * fills in platform defaults for anything unset. The keyword lists
- * themselves (`keywords.optOut`/`optIn`) are passed through as
- * stored — classifyConsentKeyword() already falls back to
+ * Loads the per-business consent_settings row (migration 015, keyed
+ * by business_id since migration 033/034) and fills in platform
+ * defaults for anything unset. The keyword lists themselves
+ * (`keywords.optOut`/`optIn`) are passed through as stored —
+ * classifyConsentKeyword() already falls back to
  * DEFAULT_CONSENT_KEYWORDS internally when a list is empty, so this
  * function doesn't duplicate that decision.
  */
 export async function resolveConsentSettings(
   db: SupabaseClient,
-  userId: string,
+  businessId: string,
 ): Promise<ResolvedConsentSettings> {
   const { data } = await db
     .from('consent_settings')
     .select(
       'opt_out_keywords, opt_in_keywords, opt_out_reply_en, opt_out_reply_ta, opt_in_reply_en, opt_in_reply_ta, qr_welcome_en, qr_welcome_ta, qr_already_subscribed_en, qr_already_subscribed_ta, welcome_offer_enabled, welcome_offer_type, welcome_offer_value, coupon_prefix, coupon_validity_days',
     )
-    .eq('user_id', userId)
+    .eq('business_id', businessId)
     .maybeSingle()
 
   const row = data as ConsentSettingsRow | null

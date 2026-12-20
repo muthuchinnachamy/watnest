@@ -523,7 +523,7 @@ vi.mock("@supabase/supabase-js", () => ({
         }
         case "consent_settings": {
           // Two distinct query shapes land here: resolveConsentSettings's
-          // own .eq('user_id', ...) (no row → platform defaults, as
+          // own .eq('business_id', ...) (no row → platform defaults, as
           // before) and findQrTagOwner's .eq('qr_tag', ...) — answered
           // from state.qrTagOwners so the qr_tag routing tests can
           // simulate a tag actually being registered to a business.
@@ -547,8 +547,10 @@ vi.mock("@supabase/supabase-js", () => ({
             then: (resolve, reject) => {
               if (filterQrTag !== undefined) {
                 const ownerUserId = state.qrTagOwners[filterQrTag];
+                const ownerBusinessId =
+                  ownerUserId === state.secondBusiness.ownerUserId ? state.secondBusiness.businessId : "business-1";
                 return Promise.resolve({
-                  data: ownerUserId ? { user_id: ownerUserId } : null,
+                  data: ownerUserId ? { user_id: ownerUserId, business_id: ownerBusinessId } : null,
                   error: null,
                 }).then(resolve, reject);
               }

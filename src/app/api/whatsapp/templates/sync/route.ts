@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { requireBusinessAccess, resolveOwnerUserId } from '@/lib/business/access'
+import { requireBusinessAccess } from '@/lib/business/access'
 import { normalizeTemplateStatus } from '@/lib/whatsapp/template-status-webhook'
 
 /**
@@ -17,7 +17,7 @@ import { normalizeTemplateStatus } from '@/lib/whatsapp/template-status-webhook'
  *   different language code than what we stored locally.
  *
  *   This route pulls the source of truth (Meta's approved templates)
- *   and upserts them into the local catalog by (user_id, name, language).
+ *   and upserts them into the local catalog by (business_id, waba_id, name, language).
  *   After a sync, every local template row is guaranteed to match
  *   something Meta will actually accept on send.
  *
@@ -35,12 +35,12 @@ import { normalizeTemplateStatus } from '@/lib/whatsapp/template-status-webhook'
  * businessId-aware (M1-4 follow-up), same gate as create-standard:
  * optional JSON body `{ businessId }` — the caller's own business
  * when omitted (owner path), or any business for a platform admin
- * (see requireBusinessAccess). message_templates is user_id-scoped,
- * not business_id-scoped, so an admin acting on someone else's
- * business resolves that business's owner's user_id first
- * (resolveOwnerUserId) and writes/reads under that id, through the
- * service-role client — the session client's RLS would otherwise
- * reject writing rows owned by a different user_id.
+ * (see requireBusinessAccess). message_templates is business_id-scoped
+ * (migration 033/034) — every read/write below matches on
+ * caller.businessId, through the service-role client (the token
+ * columns account-resolver reads are REVOKEd from the authenticated
+ * role, migration 023, and the admin path writes rows the caller
+ * doesn't themselves belong to).
  */
 
 const META_API_VERSION = 'v21.0'
@@ -102,16 +102,6 @@ export async function POST(request: NextRequest) {
     // using the service-role client since the token columns are
     // REVOKEd from the authenticated role (migration 023).
     const admin = supabaseAdmin()
-
-    const targetUserId = caller.isPlatformAdmin
-      ? await resolveOwnerUserId(admin, caller.businessId)
-      : caller.userId
-    if (!targetUserId) {
-      return NextResponse.json(
-        { error: 'This business has no owner to attach templates to.' },
-        { status: 400 },
-      )
-    }
 
     let accessToken: string
     let wabaId: string | null
@@ -175,7 +165,7 @@ export async function POST(request: NextRequest) {
       nextUrl = metaBody.paging?.next ?? null
     }
 
-    // For each Meta template: upsert by (user_id, name, language).
+    // For each Meta template: upsert by (business_id, waba_id, name, language).
     // No UNIQUE constraint on that triple, so we match manually.
     let inserted = 0
     let updated = 0
@@ -187,7 +177,8 @@ export async function POST(request: NextRequest) {
       const footer = (t.components ?? []).find((c) => c.type === 'FOOTER')
 
       const row = {
-        user_id: targetUserId,
+        user_id: caller.userId,
+        business_id: caller.businessId,
         // Templates are approved per-WABA in Meta — every phone number
         // under this WABA shares this same catalog, so a future second
         // account on a different WABA can't cross-contaminate these rows.
@@ -215,7 +206,7 @@ export async function POST(request: NextRequest) {
       const { data: existing, error: lookupErr } = await admin
         .from('message_templates')
         .select('id')
-        .eq('user_id', targetUserId)
+        .eq('business_id', caller.businessId)
         .eq('waba_id', wabaId)
         .eq('name', t.name)
         .eq('language', t.language)

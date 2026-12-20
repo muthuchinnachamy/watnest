@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { getBusinessIdForUser } from "@/lib/whatsapp/account-resolver";
 import type { MessageTemplate } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,13 +78,22 @@ export function TemplatePicker({
         return;
       }
 
+      const businessId = await getBusinessIdForUser(supabase, user.id).catch(() => null);
+      if (!businessId) {
+        if (!cancelled) {
+          setTemplates([]);
+          setLoading(false);
+        }
+        return;
+      }
+
       // Only Approved templates are sendable through Meta — anything else
       // would 400 on the send route. Hide them rather than letting the
       // user pick a template that will be rejected.
       const { data, error } = await supabase
         .from("message_templates")
         .select("*")
-        .eq("user_id", user.id)
+        .eq("business_id", businessId)
         .eq("status", "Approved")
         .order("created_at", { ascending: false });
 

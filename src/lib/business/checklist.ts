@@ -42,7 +42,6 @@ export function buildOnboardingChecklist(signals: OnboardingChecklistSignals): O
 export async function loadOnboardingChecklistSignals(
   db: SupabaseClient,
   businessId: string,
-  ownerUserId: string,
 ): Promise<OnboardingChecklistSignals> {
   const { data: account } = await db
     .from('whatsapp_accounts')
@@ -64,12 +63,12 @@ export async function loadOnboardingChecklistSignals(
     db
       .from('contacts')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', ownerUserId)
+      .eq('business_id', businessId)
       .eq('opt_in_status', 'yes'),
     db
       .from('broadcasts')
       .select('id', { count: 'exact', head: true })
-      .eq('user_id', ownerUserId)
+      .eq('business_id', businessId)
       .eq('status', 'sent'),
   ])
 

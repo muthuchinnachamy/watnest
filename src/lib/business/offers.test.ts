@@ -72,19 +72,19 @@ describe('saveOffersSettings — QR tag uniqueness', () => {
   it('translates a unique-violation on qr_tag into QrTagTakenError', async () => {
     const db = fakeDb({ code: '23505', message: 'duplicate key value violates unique constraint "idx_consent_settings_qr_tag"' })
     const settings = validateOffersInput(VALID)
-    await expect(saveOffersSettings(db, 'user-1', settings)).rejects.toThrow(QrTagTakenError)
+    await expect(saveOffersSettings(db, 'user-1', 'business-1', settings)).rejects.toThrow(QrTagTakenError)
   })
 
   it('passes through an unrelated DB error unchanged', async () => {
     const db = fakeDb({ message: 'connection reset' })
     const settings = validateOffersInput(VALID)
-    await expect(saveOffersSettings(db, 'user-1', settings)).rejects.toThrow('connection reset')
+    await expect(saveOffersSettings(db, 'user-1', 'business-1', settings)).rejects.toThrow('connection reset')
   })
 
   it('succeeds with no error', async () => {
     const db = fakeDb(null)
     const settings = validateOffersInput(VALID)
-    await expect(saveOffersSettings(db, 'user-1', settings)).resolves.toBeUndefined()
+    await expect(saveOffersSettings(db, 'user-1', 'business-1', settings)).resolves.toBeUndefined()
   })
 })
 

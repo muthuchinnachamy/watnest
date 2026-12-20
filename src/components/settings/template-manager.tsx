@@ -41,13 +41,13 @@ export function TemplateManager() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
+    if (!user || !businessId) {
       setLoading(false);
       return;
     }
-    fetchTemplates(user.id);
+    fetchTemplates(businessId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authLoading, user?.id]);
+  }, [authLoading, user?.id, businessId]);
 
   // Template status/quality lands via the WhatsApp webhook
   // (message_template_status_update / _quality_update), not a user
@@ -55,21 +55,21 @@ export function TemplateManager() {
   // templates today, so refetching on focus is the cheap way to pick
   // up a Meta-driven approval/rejection without a manual Sync click.
   useEffect(() => {
-    if (!user) return;
-    const onFocus = () => fetchTemplates(user.id);
+    if (!user || !businessId) return;
+    const onFocus = () => fetchTemplates(businessId);
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, businessId]);
 
-  async function fetchTemplates(userId: string) {
+  async function fetchTemplates(businessId: string) {
     try {
       setLoading(true);
 
       const { data, error } = await supabase
         .from('message_templates')
         .select('*')
-        .eq('user_id', userId)
+        .eq('business_id', businessId)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -89,7 +89,7 @@ export function TemplateManager() {
    * stuck on error #132001 "Template name does not exist".
    */
   async function handleSyncFromMeta() {
-    if (!user) return;
+    if (!user || !businessId) return;
     setSyncing(true);
     try {
       const res = await fetch('/api/whatsapp/templates/sync', {
@@ -121,7 +121,7 @@ export function TemplateManager() {
           'Hit Meta pagination cap — more templates may exist. Contact support if this persists.',
         );
       }
-      await fetchTemplates(user.id);
+      await fetchTemplates(businessId);
     } catch (err) {
       console.error('Template sync error:', err);
       toast.error(

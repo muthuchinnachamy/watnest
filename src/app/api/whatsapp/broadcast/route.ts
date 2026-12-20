@@ -177,11 +177,14 @@ export async function POST(request: Request) {
     }
 
     // Ownership check — never trust that a contactId in the request
-    // actually belongs to this user (see docstring above).
+    // actually belongs to this business (see docstring above). Scoped
+    // by business_id, not user_id: contacts is business_id-scoped
+    // (migration 034) and any business_users member can send to any
+    // contact in their own business, not just ones they created.
     const { data: ownedContacts, error: contactsError } = await supabase
       .from('contacts')
       .select('id')
-      .eq('user_id', user.id)
+      .eq('business_id', businessId)
       .in('id', uniqueContactIds)
 
     if (contactsError) {
@@ -201,7 +204,7 @@ export async function POST(request: Request) {
     const { data: settingsRow } = await supabase
       .from('consent_settings')
       .select('send_rate_per_second')
-      .eq('user_id', user.id)
+      .eq('business_id', businessId)
       .maybeSingle()
     const ratePerSecond = Math.min(
       MAX_SEND_RATE,

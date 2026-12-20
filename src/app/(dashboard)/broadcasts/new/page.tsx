@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useBusinessRole } from '@/hooks/use-business-role';
 import { toast } from 'sonner';
@@ -15,7 +15,7 @@ import { useBroadcastSending } from '@/hooks/use-broadcast-sending';
 import type { AudienceConfig } from '@/lib/broadcasts/audience';
 import type { VariableMapping } from '@/lib/broadcasts/variables';
 import type { ButtonActionConfig } from '@/lib/broadcasts/button-actions';
-import { Check } from 'lucide-react';
+import { Check, Loader2 } from 'lucide-react';
 
 type StepKey = 'template' | 'audience' | 'personalize' | 'image' | 'send';
 interface StepDef {
@@ -25,6 +25,8 @@ interface StepDef {
 
 export default function NewBroadcastPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const draftId = searchParams.get('draftId');
   const { createAndSendBroadcast, isProcessing } = useBroadcastSending();
   const { businessId } = useBusinessRole();
 
@@ -36,6 +38,82 @@ export default function NewBroadcastPage() {
   const [scheduledAt, setScheduledAt] = useState<string | null>(null);
   const [headerImageUrl, setHeaderImageUrl] = useState<string | null>(null);
   const [buttonAction, setButtonAction] = useState<ButtonActionConfig | null>(null);
+  const [hydratingDraft, setHydratingDraft] = useState(!!draftId);
+
+  // Resume-draft (fixes "can't edit a saved draft's audience/contacts"):
+  // loads the draft row + its template and hydrates the wizard state.
+  // audience_filter only ever persisted {type, tagIds} (see
+  // handleSaveDraft below), so a draft saved with a custom_field/csv
+  // audience can't fully round-trip — it falls back to 'all' with a
+  // heads-up toast rather than silently sending to the wrong people.
+  useEffect(() => {
+    if (!draftId) return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { data: draft, error } = await supabase
+        .from('broadcasts')
+        .select('*')
+        .eq('id', draftId)
+        .maybeSingle();
+
+      if (cancelled) return;
+      if (error || !draft) {
+        toast.error('Could not load that draft.');
+        router.push('/broadcasts');
+        return;
+      }
+      if (draft.status !== 'draft') {
+        toast.error('That broadcast is no longer a draft.');
+        router.push(`/broadcasts/${draftId}`);
+        return;
+      }
+
+      const { data: tpl } = await supabase
+        .from('message_templates')
+        .select('*')
+        .eq('name', draft.template_name)
+        .eq('language', draft.template_language)
+        .maybeSingle();
+      if (cancelled) return;
+      if (!tpl) {
+        toast.error('This draft’s template no longer exists — pick a new one.');
+      } else {
+        setTemplate(tpl as MessageTemplate);
+      }
+
+      setName(draft.name ?? '');
+      setVariables((draft.template_variables as Record<string, VariableMapping>) ?? {});
+      setScheduledAt(draft.scheduled_at ?? null);
+      setHeaderImageUrl(draft.header_image_url ?? null);
+
+      const filter = (draft.audience_filter ?? {}) as { type?: string; tagIds?: string[] };
+      if (filter.type === 'all' || filter.type === 'tags') {
+        setAudience({ type: filter.type, tagIds: filter.tagIds });
+      } else if (filter.type) {
+        toast.message('This draft’s audience filter could not be fully restored — please reselect it.');
+      }
+
+      if (draft.button_action) {
+        setButtonAction({
+          action: draft.button_action,
+          offerCodePrefix: draft.offer_code_prefix ?? undefined,
+          actionValidUntil: draft.action_valid_until ?? undefined,
+          actionReplyEn: draft.action_reply_en ?? undefined,
+          actionReplyTa: draft.action_reply_ta ?? undefined,
+        });
+      }
+
+      // Jump straight to Audience — resuming a draft to fix contacts is
+      // the reported need, and the template step would otherwise make
+      // the user click through what's already selected.
+      setCurrentStep(1);
+      setHydratingDraft(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [draftId, router]);
 
   // The Image step (T7) only exists for a template with an IMAGE
   // header, inserted between Personalize and Send — by then the
@@ -72,6 +150,16 @@ export default function NewBroadcastPage() {
       // (T6) — this just confirms the broadcast was queued, then hands
       // off to the detail page's Realtime-driven progress view.
       toast.success(scheduledAt ? 'Broadcast scheduled' : 'Broadcast queued — sending shortly');
+
+      // Editing a draft sends by creating a fresh broadcast (above) —
+      // the draft row itself never had recipients, so deleting it here
+      // (best-effort; a failure here shouldn't block navigating to the
+      // broadcast that DID send) just removes the now-redundant draft.
+      if (draftId) {
+        const supabase = createClient();
+        await supabase.from('broadcasts').delete().eq('id', draftId).eq('status', 'draft');
+      }
+
       router.push(`/broadcasts/${broadcastId}`);
     } catch (err) {
       // Previously swallowed with console.error — the wizard would
@@ -84,12 +172,12 @@ export default function NewBroadcastPage() {
 
   /**
    * Writes a draft broadcast row — no recipients, no sending. The user
-   * can revisit it via the list page to finish the flow later. We
-   * don't persist the in-progress audience/variable config here
-   * because the current schema doesn't carry it past `audience_filter`
-   * and `template_variables`; those are enough for the user to
-   * recognize the draft but not to exactly round-trip into the wizard.
-   * A full resume-draft UX is a future polish.
+   * can revisit it via the list page's Edit action (draftId=... on
+   * this page) to finish the flow later — see the hydration effect
+   * above. We still don't persist the in-progress audience config
+   * beyond `audience_filter`'s {type, tagIds} shape, so a custom_field/
+   * csv audience can't be exactly round-tripped on resume; the
+   * hydration effect falls back to a reselect prompt for those.
    */
   async function handleSaveDraft() {
     if (!template || !name.trim()) {
@@ -106,7 +194,7 @@ export default function NewBroadcastPage() {
       return;
     }
 
-    const { error } = await supabase.from('broadcasts').insert({
+    const draftRow = {
       user_id: user.id,
       business_id: businessId,
       name: name.trim(),
@@ -124,13 +212,19 @@ export default function NewBroadcastPage() {
       action_reply_en: buttonAction?.actionReplyEn ?? null,
       action_reply_ta: buttonAction?.actionReplyTa ?? null,
       status: 'draft',
-      total_recipients: 0,
-      sent_count: 0,
-      delivered_count: 0,
-      read_count: 0,
-      replied_count: 0,
-      failed_count: 0,
-    });
+    };
+
+    const { error } = draftId
+      ? await supabase.from('broadcasts').update(draftRow).eq('id', draftId).eq('status', 'draft')
+      : await supabase.from('broadcasts').insert({
+          ...draftRow,
+          total_recipients: 0,
+          sent_count: 0,
+          delivered_count: 0,
+          read_count: 0,
+          replied_count: 0,
+          failed_count: 0,
+        });
 
     if (error) {
       toast.error(`Failed to save draft: ${error.message}`);
@@ -140,13 +234,23 @@ export default function NewBroadcastPage() {
     router.push('/broadcasts');
   }
 
+  if (hydratingDraft) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white">New Broadcast</h1>
+        <h1 className="text-2xl font-bold text-white">{draftId ? 'Edit Draft' : 'New Broadcast'}</h1>
         <p className="mt-1 text-sm text-slate-400">
-          Create and send a broadcast message to your contacts.
+          {draftId
+            ? 'Update this draft, then send or save it again.'
+            : 'Create and send a broadcast message to your contacts.'}
         </p>
       </div>
 

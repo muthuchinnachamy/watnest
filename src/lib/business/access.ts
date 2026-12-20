@@ -51,33 +51,3 @@ export async function requireBusinessAccess(
   return null
 }
 
-/**
- * consent_settings (Offers, consent keywords, QR replies) is keyed by
- * the owner's user_id, not business_id — see src/lib/business/offers.ts.
- * A platform admin acting on someone else's business needs this
- * translation; an owner acting on their own already has their userId.
- */
-export async function resolveOwnerUserId(db: SupabaseClient, businessId: string): Promise<string | null> {
-  const { data } = await db
-    .from('business_users')
-    .select('user_id')
-    .eq('business_id', businessId)
-    .eq('role', 'owner')
-    .maybeSingle()
-  return (data as { user_id: string } | null)?.user_id ?? null
-}
-
-/** The reverse of resolveOwnerUserId — given an owner's user_id (e.g.
- *  resolved off a consent_settings row), finds the business they own.
- *  Used by the QR-tag ownership check (src/lib/contacts/qr-tag-routing.ts)
- *  to turn "this tag belongs to consent_settings row with user_id=X"
- *  into an actual business to compare against the receiving one. */
-export async function resolveBusinessIdForOwner(db: SupabaseClient, userId: string): Promise<string | null> {
-  const { data } = await db
-    .from('business_users')
-    .select('business_id')
-    .eq('user_id', userId)
-    .eq('role', 'owner')
-    .maybeSingle()
-  return (data as { business_id: string } | null)?.business_id ?? null
-}
