@@ -29,9 +29,9 @@
   },
   "scripts": {
     "dev": "next dev",
-    "worker:dev": "npx tsx scripts/broadcast-worker-dev.ts",
-    "check:env": "npx tsx scripts/check-env.ts",
-    "check:business-id": "npx tsx scripts/check-business-id.ts",
+    "worker:dev": "tsx scripts/broadcast-worker-dev.ts",
+    "check:env": "tsx scripts/check-env.ts",
+    "check:business-id": "tsx scripts/check-business-id.ts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -40,7 +40,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:regression": "npx tsx scripts/regression-m1.ts"
+    "test:regression": "tsx scripts/regression-m1.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
@@ -75,6 +75,7 @@
     "prettier-plugin-tailwindcss": "^0.8.0",
     "supabase": "2.122.1",
     "tailwindcss": "^4",
+    "tsx": "4.23.16",
     "typescript": "^6",
     "vitest": "^4.1.6"
   },
