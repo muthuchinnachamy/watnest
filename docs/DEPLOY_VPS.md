@@ -119,17 +119,18 @@ Never `cat`/log this file. Validate it without printing any value:
 
 ```bash
 cd ~/wacrm
-cp .env.production .env.local   # every scripts/*.ts reads .env.local (loadEnvLocal()), never .env.production directly — copy, don't symlink, so nothing in .env.production itself needs to change
-npm run check:env
-rm .env.local
+NODE_ENV=production npm run check:env   # loads .env.production directly, no copy needed
 ```
 
 (`npm run check:env` / `scripts/check-env.ts` already does exactly
 what a `check-prod-env.ts` would — names only, ✓/✗ per variable, no
-values ever printed — no second script needed.)
+values ever printed — no second script needed. It loads `.env.local`
+by default, `.env.production` when `NODE_ENV=production`, or an
+explicit file via `npm run check:env -- --file <path>`.)
 
-Every `npx tsx scripts/*.ts` command later in this doc (seed-template-assets,
-set-user-password, seed-demo-catalog) needs this same temporary
+Every other `npx tsx scripts/*.ts` command later in this doc (seed-template-assets,
+set-user-password, seed-demo-catalog) still reads `.env.local`
+unconditionally (via `loadEnvLocal()`), so it still needs the temporary
 `.env.production` → `.env.local` copy first, removed right after —
 not repeated below each time.
 

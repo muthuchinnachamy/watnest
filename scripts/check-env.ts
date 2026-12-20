@@ -6,12 +6,22 @@
  * well-formed — the rules themselves live in src/lib/deploy/check-env.ts
  * so they're unit-tested with Vitest, not just exercised by hand here.
  *
- *   npm run check:env
+ *   npm run check:env                     # loads .env.local (or .env.production if NODE_ENV=production)
+ *   npm run check:env -- --file <path>    # loads an explicit file instead
  */
-import { loadEnvLocal } from './lib/meta-client';
+import { loadEnvFile } from './lib/meta-client';
 import { checkEnv } from '../src/lib/deploy/check-env';
 
-loadEnvLocal();
+const fileFlagIndex = process.argv.indexOf('--file');
+const envFile =
+  fileFlagIndex !== -1 ? process.argv[fileFlagIndex + 1] : process.env.NODE_ENV === 'production' ? '.env.production' : '.env.local';
+
+if (fileFlagIndex !== -1 && !envFile) {
+  console.error('✗ --file requires a path, e.g. --file .env.production');
+  process.exit(1);
+}
+
+loadEnvFile(envFile);
 
 const { ok, results } = checkEnv(process.env);
 

@@ -18,15 +18,17 @@ export const META_API_VERSION = 'v21.0';
 export const META_BASE = `https://graph.facebook.com/${META_API_VERSION}`;
 
 /**
- * .env.local loader — this repo has no `dotenv` dependency. Call
- * this BEFORE reading any process.env value, and before any STATIC
+ * .env file loader — this repo has no `dotenv` dependency. Call this
+ * BEFORE reading any process.env value, and before any STATIC
  * top-level `import` of a module that reads process.env at load time
  * (static imports are hoisted above a call to this one) — use a
  * dynamic `import()` after calling this instead, same as
  * whatsapp-check.ts does for src/lib/whatsapp/encryption.ts.
+ *
+ * `file` may be absolute, or relative to the repo root.
  */
-export function loadEnvLocal(): void {
-  const path = resolve(REPO_ROOT, '.env.local');
+export function loadEnvFile(file: string): void {
+  const path = resolve(REPO_ROOT, file);
   if (!existsSync(path)) {
     console.warn(`⚠ ${path} not found — relying on whatever is already in the environment.\n`);
     return;
@@ -43,6 +45,11 @@ export function loadEnvLocal(): void {
     }
     if (!(key in process.env)) process.env[key] = value;
   }
+}
+
+/** Convenience wrapper most scripts use unchanged — always `.env.local`. */
+export function loadEnvLocal(): void {
+  loadEnvFile('.env.local');
 }
 
 /** Never log a secret in full — first/last 4 chars + length is enough
