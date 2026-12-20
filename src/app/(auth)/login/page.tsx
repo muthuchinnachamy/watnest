@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -15,13 +15,29 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
+// useSearchParams() in LoginForm needs a Suspense boundary to be
+// statically prerendered — without it, `next build` bails with
+// "should be wrapped in a suspense boundary".
 export default function LoginPage() {
+  return (
+    <Suspense>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const searchParams = useSearchParams();
   const supabase = createClient();
+
+  // Set by middleware.ts when /signup is visited with SIGNUP_ENABLED
+  // unset/false — signup is invite-only unless explicitly opened up.
+  const signupDisabled = searchParams.get("message") === "signup_disabled";
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,6 +71,13 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleLogin} className="flex flex-col gap-4">
+            {signupDisabled && (
+              <div className="rounded-lg border border-slate-700 bg-slate-800/60 px-4 py-3 text-sm text-slate-300">
+                Contact us to get access.
+                <br />
+                அணுகலைப் பெற எங்களை தொடர்பு கொள்ளவும்.
+              </div>
+            )}
             {error && (
               <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
                 {error}

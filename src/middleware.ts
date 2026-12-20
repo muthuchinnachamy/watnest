@@ -26,6 +26,16 @@ export async function middleware(request: NextRequest) {
 
   const { data: { user } } = await supabase.auth.getUser()
 
+  // Signup is invite-only unless explicitly opened up — gate it here,
+  // before the "already logged in" check below, so it applies
+  // regardless of auth state.
+  if (request.nextUrl.pathname === '/signup' && process.env.SIGNUP_ENABLED !== 'true') {
+    const url = request.nextUrl.clone()
+    url.pathname = '/login'
+    url.searchParams.set('message', 'signup_disabled')
+    return NextResponse.redirect(url)
+  }
+
   // Auth pages - redirect to dashboard if already logged in
   if (user && (
     request.nextUrl.pathname === '/login' ||
