@@ -112,7 +112,7 @@ export const OWNER_BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder'
 export const INDIVIDUAL_BUSINESS_TYPES = ['insurance_agent', 'real_estate_agent', 'other'] as const
 export type BusinessType = (typeof OWNER_BUSINESS_TYPES)[number] | (typeof INDIVIDUAL_BUSINESS_TYPES)[number]
 
-const OWNER_TYPE_TITLES: Record<(typeof OWNER_BUSINESS_TYPES)[number], { en: string; ta: string }> = {
+export const OWNER_TYPE_TITLES: Record<(typeof OWNER_BUSINESS_TYPES)[number], { en: string; ta: string }> = {
   dress: { en: 'Dress / Textile', ta: 'ஆடை / துணி' },
   grocery: { en: 'Grocery', ta: 'மளிகை' },
   restaurant: { en: 'Restaurant', ta: 'உணவகம்' },
@@ -120,7 +120,7 @@ const OWNER_TYPE_TITLES: Record<(typeof OWNER_BUSINESS_TYPES)[number], { en: str
   other: { en: 'Other', ta: 'மற்றவை' },
 }
 
-const INDIVIDUAL_TYPE_TITLES: Record<(typeof INDIVIDUAL_BUSINESS_TYPES)[number], { en: string; ta: string }> = {
+export const INDIVIDUAL_TYPE_TITLES: Record<(typeof INDIVIDUAL_BUSINESS_TYPES)[number], { en: string; ta: string }> = {
   insurance_agent: { en: 'Insurance agent', ta: 'காப்பீட்டு முகவர்' },
   real_estate_agent: { en: 'Real estate agent', ta: 'ரியல் எஸ்டேட் முகவர்' },
   other: { en: 'Other', ta: 'மற்றவை' },

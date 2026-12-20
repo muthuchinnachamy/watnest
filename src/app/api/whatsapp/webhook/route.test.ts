@@ -1217,6 +1217,50 @@ describe("processWebhook — Watnest guided prospect flow (demo business only, S
     expect(engineSendInteractiveButtonsMock).toHaveBeenCalledTimes(1);
   });
 
+  it('a "done" lead that messages again gets the return prompt, not the catalog', async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.contact.last_demo_sent_at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    state.contact.language = "en";
+    state.leadRow = {
+      id: "lead-1",
+      contact_id: "11111111-1111-4111-8111-111111111111",
+      capture_step: "done",
+      name: "Priya",
+      business_name: "Priya's Boutique",
+    };
+
+    await processWebhook(makeWebhookPayload("wamid.RETURN_HI_1", "hi"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_return_choice" }));
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ bodyText: expect.stringContaining("Priya's Boutique") }),
+    );
+  });
+
+  it('"Demo" from a "done" lead restarts the flow immediately, skipping the return prompt', async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "done" };
+
+    await processWebhook(makeWebhookPayload("wamid.RETURN_DEMO_1", "Demo"));
+
+    expect(state.leadUpdates).toContainEqual(expect.objectContaining({ capture_step: "awaiting_language" }));
+    expect(engineSendInteractiveButtonsMock).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringMatching(/language/i) }));
+  });
+
+  it("an off-script reply at a button step is re-asked once, then hands off to the team and closes out", async () => {
+    process.env.DEMO_BUSINESS_ID = "business-1";
+    state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role", reask_count: 0 };
+
+    await processWebhook(makeWebhookPayload("wamid.OFFSCRIPT_1", "banana"));
+    expect(state.leadRow?.capture_step).toBe("awaiting_role");
+    expect(state.leadRow?.reask_count).toBe(1);
+
+    await processWebhook(makeWebhookPayload("wamid.OFFSCRIPT_2", "banana"));
+    expect(state.leadRow?.capture_step).toBe("done");
+    expect(state.leadRow?.outcome).toBe("off_script");
+    expect(engineSendTextMock).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }));
+  });
+
   it("STOP still wins over the prospect flow — an opted-out contact's reply goes nowhere", async () => {
     process.env.DEMO_BUSINESS_ID = "business-1";
     state.leadRow = { id: "lead-1", contact_id: "11111111-1111-4111-8111-111111111111", capture_step: "awaiting_role" };
@@ -1396,6 +1440,11 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     state.contact.opt_in_status = "pending";
     state.contact.opt_in_source = null;
     state.contact.opt_in_channel = null;
+    // A prior describe block's lead fixture must not leak in here —
+    // handleProspectFreeText (run for any demo-business, non-opt-out
+    // text) would otherwise treat these QR texts as an off-script
+    // reply to that stale lead's step and swallow the whole test.
+    state.leadRow = null;
     // "OFFERS #demo" only routes to the greeting/lead flow (M1-5) on
     // the configured Watnest Demo business — business-1, for every
     // test in this file. 'counter'/'poster'/etc. are unaffected since

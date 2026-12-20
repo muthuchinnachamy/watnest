@@ -13,6 +13,7 @@ const {
   recordLeadContact,
   enterProspectFlow,
   restartProspectFlow,
+  restartIfReturningDemoKeyword,
   handleProspectReply,
   handleProspectFreeText,
   isAwaitingFirstCatalogAction,
@@ -149,6 +150,29 @@ describe('enterProspectFlow — resumes whatever the current step is', () => {
     const result = await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
     expect(startCatalogFlow).toHaveBeenCalledTimes(1)
     expect(result.handled).toBe(true)
+  })
+
+  it('sends the return prompt (not the catalog) when done, naming the business on file', async () => {
+    const { db, getLead } = makeFakeDb({
+      contact_id: 'contact-1',
+      capture_step: 'done',
+      name: 'Priya',
+      business_name: "Priya's Boutique",
+    })
+    const result = await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+    expect(result.handled).toBe(true)
+    expect(startCatalogFlow).not.toHaveBeenCalled()
+    expect(getLead()?.capture_step).toBe('awaiting_return_choice')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledWith(
+      expect.objectContaining({ bodyText: expect.stringContaining("Priya's Boutique") }),
+    )
+  })
+
+  it('re-sends the same return prompt on a repeat "hi" while awaiting_return_choice', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_return_choice', name: 'Priya' })
+    const result = await enterProspectFlow({ db, ...baseArgs, contact: contact('en') })
+    expect(result.handled).toBe(true)
+    expect(engineSendInteractiveButtons).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringContaining('Priya') }))
   })
 
   it('is a no-op when the contact has no lead at all', async () => {
@@ -294,6 +318,58 @@ describe('handleProspectReply', () => {
     const result = await handleProspectReply({ db, ...baseArgs, contact: contact(), replyId: 'CAT:MENU' })
     expect(result.handled).toBe(false)
   })
+
+  it('RETURN:demo restarts the whole guided flow from Step 2', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_return_choice', outcome: 'talk_to_us' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:RETURN:demo' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_language')
+    expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
+  })
+
+  it('RETURN:talk closes back out, no catalog', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_return_choice' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:RETURN:talk' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('done')
+    expect(getLead()?.outcome).toBe('talk_to_us')
+    expect(startCatalogFlow).not.toHaveBeenCalled()
+  })
+
+  it('RETURN tap is ignored when the lead is not at awaiting_return_choice', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'done' })
+    const result = await handleProspectReply({ db, ...baseArgs, contact: contact('en'), replyId: 'PF:RETURN:demo' })
+    expect(result.handled).toBe(false)
+  })
+})
+
+describe('restartIfReturningDemoKeyword ("Demo" typed by a returning lead)', () => {
+  it('restarts the flow when the lead is done', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'done' })
+    const result = await restartIfReturningDemoKeyword({ db, ...baseArgs, contact: contact('en') })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_language')
+  })
+
+  it('restarts the flow when the lead is sitting at the return prompt', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_return_choice' })
+    const result = await restartIfReturningDemoKeyword({ db, ...baseArgs, contact: contact('en') })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_language')
+  })
+
+  it('is a no-op for a lead still mid-flow — "demo" typed as a free-text answer must not clobber it', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_name', role: 'owner' })
+    const result = await restartIfReturningDemoKeyword({ db, ...baseArgs, contact: contact('en') })
+    expect(result.handled).toBe(false)
+    expect(getLead()?.capture_step).toBe('awaiting_business_name')
+  })
+
+  it('is a no-op when there is no lead at all', async () => {
+    const { db } = makeFakeDb(null)
+    const result = await restartIfReturningDemoKeyword({ db, ...baseArgs, contact: contact() })
+    expect(result.handled).toBe(false)
+  })
 })
 
 describe('handleProspectFreeText (the "Other" answer)', () => {
@@ -307,16 +383,62 @@ describe('handleProspectFreeText (the "Other" answer)', () => {
     expect(engineSendInteractiveButtons).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores a blank answer', async () => {
-    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type_other' })
+  it('a blank answer is re-asked once instead of being saved', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type_other', reask_count: 0 })
     const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: '   ' })
-    expect(result.handled).toBe(false)
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_business_type_other')
+    expect(getLead()?.reask_count).toBe(1)
   })
 
-  it('is a no-op when the lead is not awaiting this answer', async () => {
-    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role' })
+  it('a second blank answer hands off to the team and closes the conversation out', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_business_type_other', reask_count: 1 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: '   ' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('done')
+    expect(getLead()?.outcome).toBe('off_script')
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }))
+  })
+
+  it('is a no-op for a step this function does not own (the catalog handles its own free text)', async () => {
+    const { db } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'in_catalog' })
     const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'something' })
     expect(result.handled).toBe(false)
+  })
+})
+
+describe('handleProspectFreeText — off-script fallback at a button-only step', () => {
+  it('a reply that matches no button re-asks the same step once (reusing enterProspectFlow)', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'ok sure' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('awaiting_role')
+    expect(getLead()?.reask_count).toBe(1)
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }))
+    expect(engineSendInteractiveButtons).toHaveBeenCalledWith(expect.objectContaining({ bodyText: expect.stringMatching(/Are you a/i) }))
+  })
+
+  it('a second off-script reply hands off to the team and closes the conversation out', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role', reask_count: 1 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'ok sure' })
+    expect(result.handled).toBe(true)
+    expect(getLead()?.capture_step).toBe('done')
+    expect(getLead()?.outcome).toBe('off_script')
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }))
+  })
+
+  it('a greeting word ("hi") is NOT treated as off-script — falls through so the caller can resume the step', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'hi' })
+    expect(result.handled).toBe(false)
+    expect(getLead()?.reask_count).toBe(0)
+  })
+
+  it('"menu" is NOT treated as off-script — falls through so MENU can jump to the catalog', async () => {
+    const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_role', reask_count: 0 })
+    const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'menu' })
+    expect(result.handled).toBe(false)
+    expect(getLead()?.reask_count).toBe(0)
   })
 })
 
@@ -345,12 +467,13 @@ describe('handleProspectFreeText — mandatory details (migration 041)', () => {
     expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringMatching(/sorry/i) }))
   })
 
-  it('awaiting_name_other: a second unrelated-looking reply is accepted as-is rather than looping forever', async () => {
+  it('awaiting_name_other: a second unrelated-looking reply hands off to the team and closes out, instead of being saved as the name', async () => {
     const { db, getLead } = makeFakeDb({ contact_id: 'contact-1', capture_step: 'awaiting_name_other', role: 'owner', reask_count: 1 })
     const result = await handleProspectFreeText({ db, ...baseArgs, contact: contact('en'), text: 'menu' })
     expect(result.handled).toBe(true)
-    expect(getLead()?.capture_step).toBe('awaiting_business_name')
-    expect(getLead()?.name).toBe('menu')
+    expect(getLead()?.capture_step).toBe('done')
+    expect(getLead()?.outcome).toBe('off_script')
+    expect(getLead()?.name).not.toBe('menu')
   })
 
   it('awaiting_business_name: saves the shop name and moves to area', async () => {

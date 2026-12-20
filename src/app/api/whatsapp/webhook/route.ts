@@ -29,10 +29,12 @@ import {
 } from '@/lib/whatsapp/template-status-webhook'
 import { isDemoBusiness } from '@/lib/leads/demo-business'
 import { isLeadSourceTag, START_KEYWORD_RE, type LeadSourceTag } from '@/lib/leads/lead-capture'
+import { DEMO_KEYWORD_RE } from '@/lib/leads/lead-return'
 import {
   recordLeadContact,
   enterProspectFlow,
   restartProspectFlow,
+  restartIfReturningDemoKeyword,
   handleProspectReply,
   handleProspectFreeText,
   isAwaitingFirstCatalogAction,
@@ -985,6 +987,23 @@ async function processMessage(
         contact: contactRecord,
       })
       if (restartResult.handled) return
+    }
+
+    // "Demo" restarts the guided flow immediately for a lead that's
+    // already closed out ('done') or sitting at the post-closure
+    // "see demo again / talk to team?" prompt — a no-op for every
+    // other lead state, so it never clobbers someone mid-flow who
+    // happens to type the word "demo" as a free-text answer.
+    if (isDemoBusiness(config.business_id) && consentClassification !== 'opt_out' && DEMO_KEYWORD_RE.test(contentText.trim())) {
+      const demoRestartResult = await restartIfReturningDemoKeyword({
+        db: supabaseAdmin(),
+        userId,
+        businessId: config.business_id,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        contact: contactRecord,
+      })
+      if (demoRestartResult.handled) return
     }
 
     // The guided prospect flow's free-text answer to "what kind of

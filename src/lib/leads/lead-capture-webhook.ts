@@ -1,32 +1,26 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { engineSendText, engineSendInteractiveButtons, engineSendInteractiveList } from '@/lib/automations/meta-send'
 import { startCatalogFlow, type CatalogContact, type CatalogLeadTriggerAction } from '@/lib/catalog/catalog-webhook'
+import { MENU_KEYWORD_RE } from '@/lib/catalog/catalog-copy'
+import { matchesGreetingTrigger, isYesReply } from '@/lib/contacts/demo-greeting'
 import {
   LANGUAGE_STEP,
-  buildIntroLine,
   buildRoleStep,
-  parseRole,
   buildBusinessTypeStep,
-  parseBusinessType,
   buildOtherBusinessTypePrompt,
   buildNameConfirmStep,
-  parseNameConfirmChoice,
   buildNameOtherPrompt,
   buildBusinessNamePrompt,
   buildAreaPrompt,
   buildReaskPrefix,
   isUnrelatedFreeText,
   buildDemoOrTalkStep,
-  parseDemoOrTalkChoice,
-  buildCatalogIntroLine,
   buildPostCatalogStep,
-  parsePostCatalogChoice,
-  buildTalkToUsReply,
-  buildBookCallReply,
-  buildPricingReply,
   type ProspectLanguage,
   type LeadSourceTag,
+  type BusinessType,
 } from './lead-capture'
+import { buildOffScriptClosureReply, buildReturnTopicLabel, buildReturnStep } from './lead-return'
 
 export interface LeadMessagingArgs {
   userId: string
@@ -45,25 +39,28 @@ export interface ProspectResult {
   handled: boolean
 }
 
-interface LeadRow {
+export interface LeadRow {
   id: string
   capture_step: string
   role: 'owner' | 'individual' | 'other' | null
   name: string | null
   reask_count: number
+  business_name: string | null
+  business_type: BusinessType | null
+  business_type_other: string | null
 }
 
-async function getLead(db: SupabaseClient, businessId: string, contactId: string): Promise<LeadRow | null> {
+export async function getLead(db: SupabaseClient, businessId: string, contactId: string): Promise<LeadRow | null> {
   const { data } = await db
     .from('leads')
-    .select('id, capture_step, role, name, reask_count')
+    .select('id, capture_step, role, name, reask_count, business_name, business_type, business_type_other')
     .eq('contact_id', contactId)
     .eq('business_id', businessId)
     .maybeSingle()
   return (data as LeadRow | null) ?? null
 }
 
-function langOf(contact: CatalogContact): ProspectLanguage {
+export function langOf(contact: CatalogContact): ProspectLanguage {
   return contact.language === 'ta' ? 'ta' : 'en'
 }
 
@@ -72,7 +69,7 @@ function langOf(contact: CatalogContact): ProspectLanguage {
  *  to asking for it as free text. The single place that starts this
  *  block — called right after business-type resolves, instead of
  *  jumping straight to step 6 ("See a demo"). */
-async function enterNameStep(args: {
+export async function enterNameStep(args: {
   db: SupabaseClient
   userId: string
   conversationId: string
@@ -96,7 +93,7 @@ async function enterNameStep(args: {
  *  mandatory field per role: shop/business name for an owner, else
  *  straight to area/city (an individual/other's "what they do" is
  *  already captured by the business-type step). */
-async function proceedAfterName(args: {
+export async function proceedAfterName(args: {
   db: SupabaseClient
   userId: string
   conversationId: string
@@ -161,6 +158,65 @@ export async function recordLeadContact(
   // Bump new leads to 'demo_done' now that the video actually went
   // out — guarded so a later, more-advanced stage is never rewound.
   await db.from('leads').update({ stage: 'demo_done' }).eq('id', lead.id).eq('stage', 'new')
+}
+
+/** Sends the "welcome back" prompt (name + what was last discussed,
+ *  or a generic greeting if there's nothing to reference) and parks
+ *  the lead at 'awaiting_return_choice' — called both the first time a
+ *  'done' lead messages again, and to re-send the same prompt on a
+ *  repeat "hi" while still sitting at that step. */
+async function sendReturnPrompt(args: {
+  db: SupabaseClient
+  userId: string
+  conversationId: string
+  contactId: string
+  lead: LeadRow
+  lang: ProspectLanguage
+}): Promise<ProspectResult> {
+  const { db, userId, conversationId, contactId, lead, lang } = args
+  await db.from('leads').update({ capture_step: 'awaiting_return_choice', reask_count: 0 }).eq('id', lead.id)
+  const topicLabel = buildReturnTopicLabel(lang, {
+    businessName: lead.business_name,
+    businessType: lead.business_type,
+    businessTypeOther: lead.business_type_other,
+  })
+  const step = buildReturnStep(lang, lead.name, topicLabel)
+  await engineSendInteractiveButtons({ userId, conversationId, contactId, bodyText: step.body, buttons: step.buttons })
+  return { handled: true }
+}
+
+/** The step keys that expect a specific reply (a button tap, or — for
+ *  the three mandatory-details steps — free text) and so fall back to
+ *  handleOffScriptFallback when neither matches. Excludes 'in_catalog'
+ *  (the catalog module handles its own free text) and 'done' (truly
+ *  terminal — re-entered via sendReturnPrompt instead, see
+ *  enterProspectFlow below). */
+const AWAITING_REPLY_STEPS = new Set([
+  'awaiting_language',
+  'awaiting_role',
+  'awaiting_business_type',
+  'awaiting_name_confirm',
+  'awaiting_demo_or_talk',
+  'awaiting_post_catalog_choice',
+  'awaiting_return_choice',
+])
+
+/** Shared tail of handleProspectFreeText: a reply that doesn't match
+ *  what the current step expects. First miss re-asks the same prompt
+ *  once (reusing enterProspectFlow, so every step's re-ask looks
+ *  exactly like its first ask); a second miss hands off to the team
+ *  and closes the conversation out instead of looping forever or
+ *  silently accepting nonsense as the answer. */
+async function handleOffScriptFallback(args: ProspectDispatchArgs & { lead: LeadRow; lang: ProspectLanguage }): Promise<ProspectResult> {
+  const { db, userId, businessId, contactId, conversationId, contact, lead, lang, now } = args
+  if (lead.reask_count === 0) {
+    await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
+    await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) })
+    return enterProspectFlow({ db, userId, businessId, contactId, conversationId, contact, now })
+  }
+  await db.from('leads').update({ capture_step: 'done', outcome: 'off_script', reask_count: 0 }).eq('id', lead.id)
+  await engineSendText({ userId, conversationId, contactId, text: buildOffScriptClosureReply(lang) })
+  return { handled: true }
 }
 
 /**
@@ -233,11 +289,26 @@ export async function enterProspectFlow(args: ProspectDispatchArgs): Promise<Pro
       return { handled: true }
     }
     case 'in_catalog':
-    case 'done':
       return startCatalogFlow({ db, userId, businessId, contactId, conversationId, contact, now })
+    case 'done':
+    case 'awaiting_return_choice':
+      return sendReturnPrompt({ db, userId, conversationId, contactId, lead, lang })
     default:
       return { handled: false }
   }
+}
+
+/** "Demo" typed by a lead that's already closed out ('done') or
+ *  sitting at the return prompt ('awaiting_return_choice') restarts
+ *  the guided flow immediately — the same reset restartProspectFlow
+ *  already does for "START" — skipping the return prompt entirely. A
+ *  no-op for every other capture_step, so typing "demo" mid-flow (e.g.
+ *  as a free-text answer) never clobbers in-progress data. */
+export async function restartIfReturningDemoKeyword(args: ProspectDispatchArgs): Promise<ProspectResult> {
+  const lead = await getLead(args.db, args.businessId, args.contactId)
+  if (!lead) return { handled: false }
+  if (lead.capture_step !== 'done' && lead.capture_step !== 'awaiting_return_choice') return { handled: false }
+  return restartProspectFlow(args)
 }
 
 /** Resets contact.language and the lead's funnel fields, then sends
@@ -276,121 +347,11 @@ export async function restartProspectFlow(args: ProspectDispatchArgs): Promise<P
   return { handled: true }
 }
 
-export interface HandleProspectReplyArgs extends ProspectDispatchArgs {
-  replyId: string
-}
-
-/** Handles a tap on a button/list row THIS flow sent (id prefixed
- *  "PF:"). Returns handled:false for any other id, or when the lead
- *  isn't actually at the step that reply id belongs to (stale tap on
- *  an old message), so the webhook falls through unchanged. */
-export async function handleProspectReply(args: HandleProspectReplyArgs): Promise<ProspectResult> {
-  if (!args.replyId.startsWith('PF:')) return { handled: false }
-  if (args.contact.opt_in_status === 'no') return { handled: false }
-
-  const { db, businessId, contactId, userId, conversationId, contact, replyId } = args
-  const lead = await getLead(db, businessId, contactId)
-  if (!lead) return { handled: false }
-
-  const parts = replyId.split(':')
-  const kind = parts[1]
-
-  if (kind === 'LANG') {
-    if (lead.capture_step !== 'awaiting_language') return { handled: false }
-    const chosen: ProspectLanguage = parts[2] === 'ta' ? 'ta' : 'en'
-    await db.from('contacts').update({ language: chosen }).eq('id', contactId)
-    await db.from('leads').update({ capture_step: 'awaiting_role' }).eq('id', lead.id)
-
-    await engineSendText({ userId, conversationId, contactId, text: buildIntroLine(chosen) })
-    const step = buildRoleStep(chosen)
-    await engineSendInteractiveButtons({ userId, conversationId, contactId, bodyText: step.body, buttons: step.buttons })
-    return { handled: true }
-  }
-
-  const lang = langOf(contact)
-
-  if (kind === 'ROLE') {
-    if (lead.capture_step !== 'awaiting_role') return { handled: false }
-    const role = parseRole(replyId)
-    if (!role) return { handled: false }
-
-    if (role === 'other') {
-      await db.from('leads').update({ role, capture_step: 'awaiting_business_type_other' }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildOtherBusinessTypePrompt(lang) })
-      return { handled: true }
-    }
-
-    await db.from('leads').update({ role, capture_step: 'awaiting_business_type' }).eq('id', lead.id)
-    const step = buildBusinessTypeStep(lang, role)
-    await engineSendInteractiveList({
-      userId,
-      conversationId,
-      contactId,
-      bodyText: step.body,
-      buttonLabel: step.buttonLabel,
-      sections: step.sections,
-    })
-    return { handled: true }
-  }
-
-  if (kind === 'BTYPE') {
-    if (lead.capture_step !== 'awaiting_business_type') return { handled: false }
-    const businessType = parseBusinessType(replyId)
-    if (!businessType) return { handled: false }
-
-    if (businessType === 'other') {
-      await db.from('leads').update({ business_type: 'other', capture_step: 'awaiting_business_type_other' }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildOtherBusinessTypePrompt(lang) })
-      return { handled: true }
-    }
-
-    await db.from('leads').update({ business_type: businessType }).eq('id', lead.id)
-    return enterNameStep({ db, userId, conversationId, contactId, lead, lang })
-  }
-
-  if (kind === 'NAME') {
-    if (lead.capture_step !== 'awaiting_name_confirm') return { handled: false }
-    const choice = parseNameConfirmChoice(replyId)
-    if (!choice) return { handled: false }
-
-    if (choice === 'change') {
-      await db.from('leads').update({ capture_step: 'awaiting_name_other', reask_count: 0 }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildNameOtherPrompt(lang) })
-      return { handled: true }
-    }
-
-    return proceedAfterName({ db, userId, conversationId, contactId, lead, lang })
-  }
-
-  if (kind === 'STEP6') {
-    if (lead.capture_step !== 'awaiting_demo_or_talk') return { handled: false }
-    const choice = parseDemoOrTalkChoice(replyId)
-    if (!choice) return { handled: false }
-
-    if (choice === 'talk') {
-      await db.from('leads').update({ outcome: 'talk_to_us', capture_step: 'done' }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildTalkToUsReply(lang) })
-      return { handled: true }
-    }
-
-    await db.from('leads').update({ outcome: 'see_demo', capture_step: 'in_catalog' }).eq('id', lead.id)
-    await engineSendText({ userId, conversationId, contactId, text: buildCatalogIntroLine(lang) })
-    return startCatalogFlow({ db, userId, businessId, contactId, conversationId, contact })
-  }
-
-  if (kind === 'STEP8') {
-    if (lead.capture_step !== 'awaiting_post_catalog_choice') return { handled: false }
-    const choice = parsePostCatalogChoice(replyId)
-    if (!choice) return { handled: false }
-
-    await db.from('leads').update({ outcome: choice === 'book' ? 'book_call' : choice === 'pricing' ? 'pricing' : 'talk_to_us', capture_step: 'done' }).eq('id', lead.id)
-    const text = choice === 'book' ? buildBookCallReply(lang) : choice === 'pricing' ? buildPricingReply(lang) : buildTalkToUsReply(lang)
-    await engineSendText({ userId, conversationId, contactId, text })
-    return { handled: true }
-  }
-
-  return { handled: false }
-}
+// handleProspectReply (button/list taps, "PF:" ids) lives in
+// lead-capture-reply.ts — re-exported here so every existing importer
+// of this module keeps working unchanged. Split out purely to keep
+// this file under the repo's ~400-line guideline.
+export { handleProspectReply, type HandleProspectReplyArgs } from './lead-capture-reply'
 
 export interface HandleProspectFreeTextArgs extends ProspectDispatchArgs {
   text: string
@@ -420,26 +381,39 @@ export async function handleProspectFreeText(args: HandleProspectFreeTextArgs): 
   const answer = text.trim()
 
   if (lead.capture_step === 'awaiting_business_type_other') {
-    if (!answer) return { handled: false }
+    if (!answer || isUnrelatedFreeText(text)) {
+      if (lead.reask_count === 0) {
+        await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
+        await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildOtherBusinessTypePrompt(lang) })
+        return { handled: true }
+      }
+      return handleOffScriptFallback({ ...args, lead, lang })
+    }
     await db.from('leads').update({ business_type: 'other', business_type_other: answer }).eq('id', lead.id)
     return enterNameStep({ db, userId, conversationId, contactId, lead, lang })
   }
 
   if (lead.capture_step === 'awaiting_name_other') {
-    if (isUnrelatedFreeText(text) && lead.reask_count === 0) {
-      await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildNameOtherPrompt(lang) })
-      return { handled: true }
+    if (isUnrelatedFreeText(text)) {
+      if (lead.reask_count === 0) {
+        await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
+        await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildNameOtherPrompt(lang) })
+        return { handled: true }
+      }
+      return handleOffScriptFallback({ ...args, lead, lang })
     }
     await db.from('leads').update({ name: answer || lead.name, reask_count: 0 }).eq('id', lead.id)
     return proceedAfterName({ db, userId, conversationId, contactId, lead, lang })
   }
 
   if (lead.capture_step === 'awaiting_business_name') {
-    if (isUnrelatedFreeText(text) && lead.reask_count === 0) {
-      await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildBusinessNamePrompt(lang) })
-      return { handled: true }
+    if (isUnrelatedFreeText(text)) {
+      if (lead.reask_count === 0) {
+        await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
+        await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildBusinessNamePrompt(lang) })
+        return { handled: true }
+      }
+      return handleOffScriptFallback({ ...args, lead, lang })
     }
     await db.from('leads').update({ business_name: answer, capture_step: 'awaiting_area', reask_count: 0 }).eq('id', lead.id)
     await engineSendText({ userId, conversationId, contactId, text: buildAreaPrompt(lang) })
@@ -447,15 +421,36 @@ export async function handleProspectFreeText(args: HandleProspectFreeTextArgs): 
   }
 
   if (lead.capture_step === 'awaiting_area') {
-    if (isUnrelatedFreeText(text) && lead.reask_count === 0) {
-      await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
-      await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildAreaPrompt(lang) })
-      return { handled: true }
+    if (isUnrelatedFreeText(text)) {
+      if (lead.reask_count === 0) {
+        await db.from('leads').update({ reask_count: 1 }).eq('id', lead.id)
+        await engineSendText({ userId, conversationId, contactId, text: buildReaskPrefix(lang) + buildAreaPrompt(lang) })
+        return { handled: true }
+      }
+      return handleOffScriptFallback({ ...args, lead, lang })
     }
     await db.from('leads').update({ area: answer, capture_step: 'awaiting_demo_or_talk', reask_count: 0 }).eq('id', lead.id)
     const step = buildDemoOrTalkStep(lang)
     await engineSendInteractiveButtons({ userId, conversationId, contactId, bodyText: step.body, buttons: step.buttons })
     return { handled: true }
+  }
+
+  // Every other step that's still waiting on a specific reply (a
+  // button tap, which this function never sees) gets the same
+  // re-ask-once-then-close-out treatment — a free-text reply at e.g.
+  // the language or role buttons previously just went unanswered.
+  // Universal control words are excluded so they keep behaving exactly
+  // as before: a greeting/"demo"/"yes" must fall through to
+  // handleGreetingMessage (which resumes the SAME step via
+  // enterProspectFlow, not an off-script miss), and MENU must still
+  // jump to the catalog regardless of where the contact currently is.
+  if (
+    AWAITING_REPLY_STEPS.has(lead.capture_step) &&
+    !matchesGreetingTrigger(text) &&
+    !isYesReply(text) &&
+    !MENU_KEYWORD_RE.test(text.trim())
+  ) {
+    return handleOffScriptFallback({ ...args, lead, lang })
   }
 
   return { handled: false }
