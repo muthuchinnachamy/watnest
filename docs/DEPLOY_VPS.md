@@ -263,11 +263,14 @@ domain for. Revisit this step when that feature ships.
 **Deploy an update:**
 ```bash
 cd ~/wacrm
-git pull
-npm ci
-npm run build
-pm2 reload deploy/ecosystem.config.js   # zero-downtime reload of watnest-app + watnest-worker
+deploy/update.sh
 ```
+`deploy/update.sh` runs `git pull`, `npm ci`, `npm run build`,
+`pm2 reload deploy/ecosystem.config.js --update-env` (zero-downtime
+reload of watnest-app + watnest-worker), then `curl`s
+`http://127.0.0.1:3100/api/health` as a final smoke test — `set -euo
+pipefail`, so it stops at the first failing step instead of reloading
+on top of a broken build.
 
 **Rollback**: `git checkout <previous-good-commit>`, then repeat
 `npm ci && npm run build && pm2 reload deploy/ecosystem.config.js`.
