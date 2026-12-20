@@ -70,11 +70,14 @@ export async function POST(request: Request) {
       );
     }
 
+    // Scoped by RLS (is_business_member), not user_id: user_id on
+    // conversations is created_by only, never a scope boundary (Phase 1
+    // invariant), so a business member other than the one who originally
+    // created the conversation can still react to its messages.
     const { data: conversation, error: convError } = await supabase
       .from('conversations')
       .select('id, user_id, contact:contacts(phone)')
       .eq('id', targetMessage.conversation_id)
-      .eq('user_id', user.id)
       .maybeSingle();
 
     if (convError || !conversation) {
