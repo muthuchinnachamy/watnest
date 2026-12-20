@@ -52,6 +52,12 @@ interface AuthContextValue {
    * profileLoading.
    */
   isPlatformAdmin: boolean;
+  /**
+   * Whether Settings → legacy "WhatsApp Config" tab should render —
+   * LEGACY_WHATSAPP_CONFIG=true, or always true for a platform admin.
+   * Same fetch/lifecycle as isPlatformAdmin above (same whoami call).
+   */
+  showLegacyWhatsappConfig: boolean;
   signOut: () => Promise<void>;
   /** Re-fetch the current user's profile row — call after a save from
    *  the settings form so header/sidebar reflect the change without a
@@ -70,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [showLegacyWhatsappConfig, setShowLegacyWhatsappConfig] = useState(false);
   const [loading, setLoading] = useState(true);
   // Tracked separately from `loading`. The session settles fast (one
   // local cookie read); the profile fetch crosses the network and
@@ -123,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!res.ok) return;
       const body = await res.json();
       setIsPlatformAdmin(!!body.isAdmin);
+      setShowLegacyWhatsappConfig(!!body.showLegacyWhatsappConfig);
     } catch {
       // Chrome-only flag — a failed check just keeps admin UI hidden.
     }
@@ -190,6 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(null);
         setProfileLoading(false);
         setIsPlatformAdmin(false);
+        setShowLegacyWhatsappConfig(false);
       }
 
       setLoading(false);
@@ -208,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setProfile(null);
     setIsPlatformAdmin(false);
+    setShowLegacyWhatsappConfig(false);
     window.location.href = "/login";
   }, []);
 
@@ -218,7 +228,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, profile, isPlatformAdmin, loading, profileLoading, signOut, refreshProfile }}
+      value={{ user, profile, isPlatformAdmin, showLegacyWhatsappConfig, loading, profileLoading, signOut, refreshProfile }}
     >
       {children}
     </AuthContext.Provider>
@@ -238,6 +248,7 @@ export function useAuth(): AuthContextValue {
       user: null,
       profile: null,
       isPlatformAdmin: false,
+      showLegacyWhatsappConfig: false,
       loading: false,
       profileLoading: false,
       signOut: async () => {

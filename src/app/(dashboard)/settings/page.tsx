@@ -16,6 +16,7 @@ import { TeamPanel } from '@/components/settings/team-panel';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
 import { useBusinessRole } from '@/hooks/use-business-role';
+import { useAuth } from '@/hooks/use-auth';
 import { canAccessSettings } from '@/lib/business/roles';
 
 const TAB_VALUES = [
@@ -40,13 +41,18 @@ export default function SettingsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { role, businessId, loading: roleLoading } = useBusinessRole();
+  const { showLegacyWhatsappConfig } = useAuth();
 
   // The URL is the single source of truth for the active tab — no
   // local state, no sync effect. A previous revision duplicated this
   // into `useState` + a sync effect, which tripped React 19's
-  // set-state-in-effect rule and was also redundant.
+  // set-state-in-effect rule and was also redundant. The legacy
+  // "whatsapp" tab is excluded from valid values while hidden, so a
+  // stale/typed-in ?tab=whatsapp falls back to profile instead of
+  // rendering a tab with no trigger to click back from.
   const queryTab = searchParams.get('tab');
-  const tab: TabValue = isTabValue(queryTab) ? queryTab : 'profile';
+  const tab: TabValue =
+    isTabValue(queryTab) && (queryTab !== 'whatsapp' || showLegacyWhatsappConfig) ? queryTab : 'profile';
 
   const onChange = (next: TabValue) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -95,13 +101,15 @@ export default function SettingsPage() {
             <User className="size-4" />
             Profile
           </TabsTrigger>
-          <TabsTrigger
-            value="whatsapp"
-            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
-          >
-            <Settings className="size-4" />
-            WhatsApp Config
-          </TabsTrigger>
+          {showLegacyWhatsappConfig && (
+            <TabsTrigger
+              value="whatsapp"
+              className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+            >
+              <Settings className="size-4" />
+              WhatsApp Config
+            </TabsTrigger>
+          )}
           <TabsTrigger
             value="connect-number"
             className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
@@ -166,9 +174,11 @@ export default function SettingsPage() {
           <SessionsCard />
         </TabsContent>
 
-        <TabsContent value="whatsapp">
-          <WhatsAppConfig />
-        </TabsContent>
+        {showLegacyWhatsappConfig && (
+          <TabsContent value="whatsapp">
+            <WhatsAppConfig />
+          </TabsContent>
+        )}
 
         <TabsContent value="connect-number">
           {businessId ? (
