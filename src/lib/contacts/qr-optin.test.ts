@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { matchQrOptIn, slugifySource, isBareOffersKeyword } from "./qr-optin";
+import { matchQrOptIn, slugifySource, isBareOffersKeyword, buildOptInWaLink } from "./qr-optin";
 
 describe("matchQrOptIn", () => {
   const positiveCases: Array<[string, string]> = [
@@ -81,4 +81,28 @@ describe("isBareOffersKeyword", () => {
       expect(isBareOffersKeyword(text)).toBe(false);
     });
   }
+});
+
+describe("buildOptInWaLink", () => {
+  it("builds a wa.me link from a Meta-formatted display_phone, digits only", () => {
+    expect(buildOptInWaLink("91 99947 77298", "OFFERS #counter")).toBe(
+      "https://wa.me/919994777298?text=OFFERS%20%23counter",
+    );
+  });
+
+  it("strips a leading '+' the same way as internal spaces", () => {
+    expect(buildOptInWaLink("+91 99947 77298", "OFFERS #counter")).toBe(
+      "https://wa.me/919994777298?text=OFFERS%20%23counter",
+    );
+  });
+
+  it("returns null when there is no connected number yet", () => {
+    expect(buildOptInWaLink(null, "OFFERS #counter")).toBeNull();
+    expect(buildOptInWaLink(undefined, "OFFERS #counter")).toBeNull();
+    expect(buildOptInWaLink("", "OFFERS #counter")).toBeNull();
+  });
+
+  it("returns null for a value with no digits at all", () => {
+    expect(buildOptInWaLink("n/a", "OFFERS #counter")).toBeNull();
+  });
 });

@@ -350,6 +350,7 @@ export function WhatsAppConfig() {
                 placeholder="e.g. Priya Fashions"
                 value={businessName}
                 onChange={(e) => setBusinessName(e.target.value)}
+                autoComplete="off"
                 className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
               />
               <p className="text-xs text-slate-500">
@@ -363,7 +364,10 @@ export function WhatsAppConfig() {
               <Input
                 placeholder="e.g. 100234567890123"
                 value={phoneNumberId}
-                onChange={(e) => setPhoneNumberId(e.target.value)}
+                onChange={(e) => setPhoneNumberId(e.target.value.replace(/\D/g, ''))}
+                autoComplete="off"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
               />
             </div>
@@ -373,7 +377,10 @@ export function WhatsAppConfig() {
               <Input
                 placeholder="e.g. 100234567890456"
                 value={wabaId}
-                onChange={(e) => setWabaId(e.target.value)}
+                onChange={(e) => setWabaId(e.target.value.replace(/\D/g, ''))}
+                autoComplete="off"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
               />
             </div>
@@ -395,6 +402,7 @@ export function WhatsAppConfig() {
                       setTokenEdited(true);
                     }
                   }}
+                  autoComplete="new-password"
                   className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 pr-10"
                 />
                 <button
@@ -418,6 +426,7 @@ export function WhatsAppConfig() {
                 placeholder="Create a custom verify token"
                 value={verifyToken}
                 onChange={(e) => setVerifyToken(e.target.value)}
+                autoComplete="new-password"
                 className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
               />
               <p className="text-xs text-slate-500">

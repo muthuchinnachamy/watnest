@@ -75,3 +75,17 @@ export function slugifySource(label: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
 }
+
+/**
+ * Builds the wa.me link the printed QR/standee points at, from a
+ * whatsapp_accounts.display_phone value (Meta's own formatting, e.g.
+ * "91 99947 77298") — wa.me needs digits only, country code included,
+ * no leading '+'. Returns null when there's no number yet (no
+ * connected account), so the caller can show a "connect first"
+ * message instead of a broken link.
+ */
+export function buildOptInWaLink(displayPhone: string | null | undefined, waText: string): string | null {
+  const digits = displayPhone?.replace(/\D/g, '') || ''
+  if (!digits) return null
+  return `https://wa.me/${digits}?text=${encodeURIComponent(waText)}`
+}

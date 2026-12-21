@@ -204,7 +204,14 @@ export default function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="qr-optin">
-          <QrOptInPanel />
+          {businessId ? (
+            <QrOptInPanel businessId={businessId} />
+          ) : (
+            <p className="text-sm text-slate-400 py-8 text-center">
+              No business found for your account yet. Platform admins: open this
+              from Admin → Businesses → a business to manage its opt-in QR.
+            </p>
+          )}
         </TabsContent>
 
         <TabsContent value="offers">

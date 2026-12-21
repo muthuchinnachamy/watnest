@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { toast } from 'sonner';
-import { slugifySource, STANDEE_SMALL_PRINT } from '@/lib/contacts/qr-optin';
+import { slugifySource, buildOptInWaLink, STANDEE_SMALL_PRINT } from '@/lib/contacts/qr-optin';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -39,15 +40,19 @@ const DEFAULT_HEADLINE_EN =
 const DEFAULT_HEADLINE_TA =
   'ஸ்கேன் செய்து Hi சொல்லுங்கள் — இன்றைய சலுகைகள் + அடுத்த முறை ₹50 தள்ளுபடி';
 
-export function QrOptInPanel() {
+/**
+ * Takes the target businessId explicitly, same convention as
+ * ConnectNumberPanel/OffersPanel — the business the signed-in user
+ * belongs to, resolved once by the Settings page itself.
+ */
+export function QrOptInPanel({ businessId }: { businessId: string }) {
   const supabase = createClient();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, showLegacyWhatsappConfig } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [businessName, setBusinessName] = useState('');
-  const [businessId, setBusinessId] = useState<string | null>(null);
-  const [phoneDigits, setPhoneDigits] = useState('');
+  const [displayPhone, setDisplayPhone] = useState<string | null>(null);
 
   const [sourceOption, setSourceOption] = useState('counter');
   const [customLabel, setCustomLabel] = useState('');
@@ -61,62 +66,49 @@ export function QrOptInPanel() {
   const source =
     sourceOption === 'custom' ? slugifySource(customLabel) : sourceOption;
   const waText = `OFFERS #${source}`;
-  const waLink = phoneDigits
-    ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(waText)}`
-    : '';
+  const waLink = buildOptInWaLink(displayPhone, waText);
 
-  const fetchData = useCallback(
-    async (userId: string) => {
-      setLoading(true);
+  const fetchData = useCallback(async () => {
+    setLoading(true);
 
-      // Phase 1 — business_name moved from whatsapp_config to
-      // businesses.name; both tables' RLS let a member read their
-      // own business's row directly. Resolved first (not in the
-      // Promise.all below) because consent_settings is keyed by
-      // business_id, not user_id (migration 033/034).
-      const { data: membership } = await supabase
-        .from('business_users')
-        .select('business_id')
-        .eq('user_id', userId)
-        .maybeSingle();
-      const resolvedBusinessId = membership?.business_id ?? null;
+    const [bizRes, settingsRes, accountRes] = await Promise.all([
+      supabase.from('businesses').select('name').eq('id', businessId).maybeSingle(),
+      supabase
+        .from('consent_settings')
+        .select('standee_headline_en, standee_headline_ta')
+        .eq('business_id', businessId)
+        .maybeSingle(),
+      fetch(`/api/business/whatsapp-accounts?businessId=${businessId}`)
+        .then((r) => r.json())
+        .catch(() => null),
+    ]);
 
-      const [bizRes, settingsRes, healthRes] = await Promise.all([
-        resolvedBusinessId
-          ? supabase.from('businesses').select('name').eq('id', resolvedBusinessId).maybeSingle()
-          : Promise.resolve({ data: null }),
-        resolvedBusinessId
-          ? supabase
-              .from('consent_settings')
-              .select('standee_headline_en, standee_headline_ta')
-              .eq('business_id', resolvedBusinessId)
-              .maybeSingle()
-          : Promise.resolve({ data: null }),
-        fetch('/api/whatsapp/config', { method: 'GET' }).then((r) => r.json()).catch(() => null),
-      ]);
+    setBusinessName(bizRes.data?.name ?? '');
+    setHeadlineEn(settingsRes.data?.standee_headline_en ?? '');
+    setHeadlineTa(settingsRes.data?.standee_headline_ta ?? '');
 
-      setBusinessName(bizRes.data?.name ?? '');
-      setBusinessId(resolvedBusinessId);
-      setHeadlineEn(settingsRes.data?.standee_headline_en ?? '');
-      setHeadlineTa(settingsRes.data?.standee_headline_ta ?? '');
+    let resolvedPhone: string | null = accountRes?.account?.display_phone ?? null;
 
-      const display: string | undefined = healthRes?.phone_info?.display_phone_number;
-      setPhoneDigits(display ? display.replace(/\D/g, '') : '');
+    // Legacy fallback — only for a deployment that still has
+    // LEGACY_WHATSAPP_CONFIG=true, and only when there's genuinely no
+    // whatsapp_accounts row yet (a business connected via Connect
+    // Number always takes priority).
+    if (!resolvedPhone && showLegacyWhatsappConfig) {
+      const legacy = await fetch('/api/whatsapp/config', { method: 'GET' })
+        .then((r) => r.json())
+        .catch(() => null);
+      resolvedPhone = legacy?.phone_info?.display_phone_number ?? null;
+    }
 
-      setLoading(false);
-    },
-    [supabase],
-  );
+    setDisplayPhone(resolvedPhone);
+    setLoading(false);
+  }, [supabase, businessId, showLegacyWhatsappConfig]);
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setLoading(false);
-      return;
-    }
-    fetchData(user.id);
-  }, [authLoading, user, fetchData]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchData();
+  }, [authLoading, fetchData]);
 
   useEffect(() => {
     if (!waLink) {
@@ -193,11 +185,13 @@ export function QrOptInPanel() {
         }
       `}</style>
 
-      {!phoneDigits && (
+      {!waLink && (
         <Card className="bg-amber-950/40 border-amber-600/40">
           <CardContent className="py-4 text-sm text-amber-100/80">
-            Connect WhatsApp in Settings → WhatsApp Config first — the QR link needs your
-            business number.
+            Connect your WhatsApp number first — the QR link needs your business number.{' '}
+            <Link href="/settings?tab=connect-number" className="font-medium text-amber-200 underline">
+              Go to Connect Number
+            </Link>
           </CardContent>
         </Card>
       )}
