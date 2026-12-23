@@ -182,6 +182,9 @@ that nginx+TLS (step 5) are live.
 
 ## 7. Post-deploy steps
 
+- **Ops hardening** (real SMTP, cron secret/schedule via script,
+  uptime alerting, DB backups): `docs/OPS_SETUP.md` — do this once,
+  after step 9's Meta webhook cutover.
 - **Seed template assets**: `npx tsx scripts/seed-template-assets.ts`
   — idempotent; without it, "Create standard templates" 500s on a
   fresh project (no header image uploaded yet). Already done once in

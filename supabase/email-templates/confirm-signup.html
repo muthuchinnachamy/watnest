@@ -1,0 +1,39 @@
+<!--
+  Supabase Auth -> "Confirm signup" template.
+  Paste the body below into Authentication -> Emails -> Confirm signup.
+  Only reachable when SIGNUP_ENABLED=true (src/middleware.ts) — this
+  app's primary account-creation path is the owner invite flow
+  (invite.html), not self-serve signup.
+  Subject line to set alongside it: Confirm your Watnest account
+  Variables used: {{ .ConfirmationURL }} — do not rename or remove it.
+-->
+<div style="background-color:#f4f4f7;padding:32px 16px;font-family:Helvetica,Arial,sans-serif;">
+  <table role="presentation" width="100%" style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;">
+    <tr>
+      <td style="padding:32px 32px 0 32px;text-align:center;">
+        <img src="https://watnest.homebutton.tech/watnest-logo-1024-square.png" width="56" height="56" alt="Watnest" style="border-radius:12px;" />
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px 32px 8px 32px;text-align:center;">
+        <h1 style="margin:0;font-size:20px;color:#1a1a2e;">Confirm your email</h1>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:0 32px;color:#444;font-size:14px;line-height:1.6;text-align:center;">
+        <p>Thanks for signing up for Watnest. Click below to confirm your email address and activate your account.</p>
+        <p style="color:#777;font-size:13px;">உங்கள் மின்னஞ்சலை உறுதிப்படுத்த கீழே உள்ள பொத்தானை அழுத்தவும்.</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:16px 32px 32px 32px;text-align:center;">
+        <a href="{{ .ConfirmationURL }}" style="display:inline-block;background-color:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 28px;border-radius:8px;">Confirm email</a>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:0 32px 28px 32px;text-align:center;color:#999;font-size:12px;">
+        If you didn't create a Watnest account, you can safely ignore this email.
+      </td>
+    </tr>
+  </table>
+</div>
