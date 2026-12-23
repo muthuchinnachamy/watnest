@@ -129,7 +129,7 @@ psql --version   # confirm 17.x
 **Step 2 — run it:**
 
 ```bash
-cd ~/wacrm
+cd ~/app
 scripts/ops/run-setup-cron.sh
 ```
 
@@ -237,8 +237,8 @@ All of the above, together — `crontab -e` as the `watnest` user:
 
 ```cron
 # Watnest ops — times in IST unless noted
-*/5 * * * * ~/wacrm/scripts/ops/healthcheck.sh
-30 21 * * * ~/wacrm/scripts/ops/backup-db.sh   # 21:30 UTC = 02:30 IST daily
+*/5 * * * * ~/app/scripts/ops/healthcheck.sh
+30 21 * * * ~/app/scripts/ops/backup-db.sh   # 21:30 UTC = 02:30 IST daily
 # Weekly reminder — run scripts/ops/restore-test.sh by hand (needs Docker; not auto-run)
 # 0 21 * * 0 echo "reminder: run scripts/ops/restore-test.sh" | wall
 ```

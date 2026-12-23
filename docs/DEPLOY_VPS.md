@@ -56,8 +56,8 @@ node -v   # confirm v22.x
 npm install -g pm2
 pm2 --version
 
-git clone <this-repo-url> ~/wacrm
-cd ~/wacrm
+git clone <this-repo-url> ~/app
+cd ~/app
 npm ci
 ```
 
@@ -94,7 +94,7 @@ in this repo — proxies to `127.0.0.1:3100`, sets `client_max_body_size
 fixed in step 5, after DNS:
 
 ```bash
-sudo cp ~/wacrm/deploy/nginx-watnest.homebutton.tech.conf /etc/nginx/sites-available/watnest.homebutton.tech
+sudo cp ~/app/deploy/nginx-watnest.homebutton.tech.conf /etc/nginx/sites-available/watnest.homebutton.tech
 sudo ln -s /etc/nginx/sites-available/watnest.homebutton.tech /etc/nginx/sites-enabled/
 sudo nginx -t      # validate before touching anything live
 sudo systemctl reload nginx
@@ -103,8 +103,8 @@ sudo systemctl reload nginx
 **Environment variables**:
 
 ```bash
-cp ~/wacrm/.env.production.example ~/wacrm/.env.production
-chmod 600 ~/wacrm/.env.production
+cp ~/app/.env.production.example ~/app/.env.production
+chmod 600 ~/app/.env.production
 ```
 
 Fill in every value — same set as `docs/DEPLOY.md` step 2
@@ -118,7 +118,7 @@ target and `deploy/ecosystem.config.js`.
 Never `cat`/log this file. Validate it without printing any value:
 
 ```bash
-cd ~/wacrm
+cd ~/app
 NODE_ENV=production npm run check:env   # loads .env.production directly, no copy needed
 ```
 
@@ -164,7 +164,7 @@ renewal.
 ## 6. PM2
 
 ```bash
-cd ~/wacrm
+cd ~/app
 npm ci
 npm run build
 pm2 start deploy/ecosystem.config.js
@@ -265,7 +265,7 @@ domain for. Revisit this step when that feature ships.
 
 **Deploy an update:**
 ```bash
-cd ~/wacrm
+cd ~/app
 deploy/update.sh
 ```
 `deploy/update.sh` runs `git pull`, `npm ci`, `npm run build`,

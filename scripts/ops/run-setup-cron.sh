@@ -14,11 +14,11 @@ set -euo pipefail
 #
 # Usage: scripts/ops/run-setup-cron.sh
 #
-# APP_DIR defaults to ~/wacrm (docs/DEPLOY_VPS.md's clone path) —
-# override with APP_DIR=/some/other/path if this VPS clones it
-# somewhere else.
+# APP_DIR defaults to ~/app (docs/DEPLOY_VPS.md's clone path, also
+# deploy/ecosystem.config.js's cwd) — override with
+# APP_DIR=/some/other/path if this VPS clones it somewhere else.
 
-APP_DIR="${APP_DIR:-$HOME/wacrm}"
+APP_DIR="${APP_DIR:-$HOME/app}"
 OPS_ENV="$HOME/.watnest-ops.env"
 APP_ENV="$APP_DIR/.env.production"
 SQL_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/setup-cron.sql"
