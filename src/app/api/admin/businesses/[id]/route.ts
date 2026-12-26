@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { isPlatformAdminEmail } from '@/lib/admin/platform-admin'
 import { buildOnboardingChecklist, loadOnboardingChecklistSignals } from '@/lib/business/checklist'
 import { isValidE164 } from '@/lib/whatsapp/phone-utils'
+import { PLANS } from '@/lib/plans/features'
 
 /**
  * GET /api/admin/businesses/[id]
@@ -87,15 +88,25 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   })
 }
 
-const patchSchema = z.object({
-  owner_phone: z.string().refine(isValidE164, 'Must be a valid E.164 phone number (e.g. +919876543210)'),
-})
+const patchSchema = z
+  .object({
+    owner_phone: z.string().refine(isValidE164, 'Must be a valid E.164 phone number (e.g. +919876543210)').optional(),
+    plan: z.enum(PLANS).optional(),
+  })
+  .refine((data) => data.owner_phone !== undefined || data.plan !== undefined, {
+    message: 'Provide at least one field to update',
+  })
 
 /**
- * PATCH /api/admin/businesses/[id] — T9's only self-serve field so
- * far: the owner's personal phone the results_summary_v1 WhatsApp
- * summary is sent to (migration 032). Nothing else about a business
- * is editable through this route yet.
+ * PATCH /api/admin/businesses/[id] — self-serve fields a platform
+ * admin can edit directly: the owner's personal phone the
+ * results_summary_v1 WhatsApp summary is sent to (T9, migration 032),
+ * and the business's plan (M1-5's starter/growth/pro — controls the
+ * staff-seat limit and feature gates in src/lib/plans/features.ts).
+ * Plan is otherwise only ever set once, at creation
+ * (POST /api/admin/businesses) — this is the only way to change it
+ * afterwards. Nothing else about a business is editable through this
+ * route yet.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id: businessId } = await params
@@ -115,16 +126,38 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 
   const db = supabaseAdmin()
-  const { error } = await db.from('businesses').update({ owner_phone: parsed.data.owner_phone }).eq('id', businessId)
+
+  let previousPlan: string | null = null
+  if (parsed.data.plan !== undefined) {
+    const { data: current } = await db.from('businesses').select('plan').eq('id', businessId).maybeSingle()
+    previousPlan = (current?.plan as string | undefined) ?? null
+  }
+
+  const updates: { owner_phone?: string; plan?: (typeof PLANS)[number] } = {}
+  if (parsed.data.owner_phone !== undefined) updates.owner_phone = parsed.data.owner_phone
+  if (parsed.data.plan !== undefined) updates.plan = parsed.data.plan
+
+  const { error } = await db.from('businesses').update(updates).eq('id', businessId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  await db.from('audit_log').insert({
-    admin_user_id: user.id,
-    admin_email: user.email,
-    action: 'admin_updated_owner_phone',
-    target_business_id: businessId,
-    metadata: {},
-  })
+  if (parsed.data.owner_phone !== undefined) {
+    await db.from('audit_log').insert({
+      admin_user_id: user.id,
+      admin_email: user.email,
+      action: 'admin_updated_owner_phone',
+      target_business_id: businessId,
+      metadata: {},
+    })
+  }
+  if (parsed.data.plan !== undefined) {
+    await db.from('audit_log').insert({
+      admin_user_id: user.id,
+      admin_email: user.email,
+      action: 'admin_updated_plan',
+      target_business_id: businessId,
+      metadata: { from: previousPlan, to: parsed.data.plan },
+    })
+  }
 
   return NextResponse.json({ success: true })
 }

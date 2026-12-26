@@ -5,6 +5,7 @@
  */
 
 export type Plan = 'starter' | 'growth' | 'pro'
+export const PLANS = ['starter', 'growth', 'pro'] as const satisfies readonly Plan[]
 export type BusinessStatus = 'trial' | 'active' | 'paused'
 
 export type Feature =

@@ -4,10 +4,9 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { isPlatformAdminEmail } from '@/lib/admin/platform-admin'
 import { inviteBusinessMember } from '@/lib/business/invite'
-import { isTrialEndingSoon } from '@/lib/plans/features'
+import { isTrialEndingSoon, PLANS } from '@/lib/plans/features'
 
 const BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder', 'other'] as const
-const PLANS = ['starter', 'growth', 'pro'] as const
 
 const createBusinessSchema = z.object({
   name: z.string().trim().min(1).max(200),

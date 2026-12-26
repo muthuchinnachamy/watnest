@@ -8,7 +8,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart } from 'lucide-react';
+import { PLANS, STAFF_LIMIT, type Plan } from '@/lib/plans/features';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
@@ -69,6 +71,8 @@ export default function AdminBusinessDetailPage() {
   const [syncing, setSyncing] = useState(false);
   const [ownerPhoneInput, setOwnerPhoneInput] = useState('');
   const [savingPhone, setSavingPhone] = useState(false);
+  const [planInput, setPlanInput] = useState<Plan>('starter');
+  const [savingPlan, setSavingPlan] = useState(false);
   const [sendingSummary, setSendingSummary] = useState<'monthly' | 'weekly' | null>(null);
 
   useEffect(() => {
@@ -88,6 +92,7 @@ export default function AdminBusinessDetailPage() {
       const json = await res.json();
       setData(json);
       setOwnerPhoneInput(json.business.owner_phone ?? '');
+      setPlanInput(json.business.plan as Plan);
     })();
     return () => {
       cancelled = true;
@@ -156,6 +161,24 @@ export default function AdminBusinessDetailPage() {
     }
   }
 
+  async function handleSavePlan() {
+    setSavingPlan(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan: planInput }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Save failed (HTTP ${res.status})`);
+      toast.success(`Plan updated to ${planInput}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update plan');
+    } finally {
+      setSavingPlan(false);
+    }
+  }
+
   /** T9 item 3's testing button — runs the exact cron codepath for the
    *  previous month/week, so a second click on an already-sent period
    *  reports "skipped (already_run)" rather than double-sending. */
@@ -221,6 +244,33 @@ export default function AdminBusinessDetailPage() {
         </Button>
       </div>
       </div>
+
+      <Card className="border-slate-800 bg-slate-900">
+        <CardContent className="p-5">
+          <h3 className="text-sm font-semibold text-white">Plan</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Controls the staff-seat limit and feature gates (src/lib/plans/features.ts). Takes effect
+            immediately — no redeploy needed.
+          </p>
+          <div className="mt-3 flex max-w-sm items-center gap-2">
+            <Select value={planInput} onValueChange={(val) => setPlanInput((val as Plan) ?? 'starter')}>
+              <SelectTrigger className="w-full border-slate-700 bg-slate-950 text-white">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-slate-700 bg-slate-800">
+                {PLANS.map((p) => (
+                  <SelectItem key={p} value={p} className="text-white capitalize focus:bg-slate-700 focus:text-white">
+                    {p} ({STAFF_LIMIT[p] === null ? 'unlimited staff' : `${STAFF_LIMIT[p]} staff`})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button size="sm" onClick={handleSavePlan} disabled={savingPlan}>
+              {savingPlan ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       <Card className="border-slate-800 bg-slate-900">
         <CardContent className="p-5">
