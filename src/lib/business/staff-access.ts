@@ -9,7 +9,7 @@ import type { BusinessPlanContext } from '@/lib/plans/features'
  * Part C) so the "owner of their own business, nothing else" check
  * lives in one place.
  */
-export async function requireOwnBusiness(): Promise<{ userId: string; businessId: string } | null> {
+export async function requireOwnBusiness(): Promise<{ userId: string; businessId: string; email: string | null } | null> {
   const supabase = await createClient()
   const {
     data: { user },
@@ -24,7 +24,7 @@ export async function requireOwnBusiness(): Promise<{ userId: string; businessId
     .maybeSingle()
   if (!membership) return null
 
-  return { userId: user.id, businessId: membership.business_id as string }
+  return { userId: user.id, businessId: membership.business_id as string, email: user.email ?? null }
 }
 
 export async function loadPlanContext(db: SupabaseClient, businessId: string): Promise<BusinessPlanContext> {

@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { requireBusinessAccess } from '@/lib/business/access'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { createCustomTemplate, normalizeTemplateName, type CustomTemplateInput } from '@/lib/whatsapp/custom-template'
+import { writeAuditLog } from '@/lib/audit/log'
 
 /**
  * POST /api/whatsapp/templates/create — Settings → Templates →
@@ -152,6 +153,17 @@ export async function POST(request: NextRequest) {
       { status: 500 },
     )
   }
+
+  await writeAuditLog(admin, {
+    actorUserId: caller.userId,
+    actorEmail: user.email ?? null,
+    actorRole: caller.isPlatformAdmin ? 'platform_admin' : 'owner',
+    action: 'template_submitted',
+    businessId: caller.businessId,
+    targetType: 'message_templates',
+    targetId: (inserted?.id as string | undefined) ?? null,
+    metadata: { name, language: input.language },
+  })
 
   return NextResponse.json({ success: true, template: inserted })
 }

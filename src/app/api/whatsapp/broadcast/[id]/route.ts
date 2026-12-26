@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
+import { supabaseAdmin } from '@/lib/admin/admin-client'
+import { writeAuditLog } from '@/lib/audit/log'
 
 type Action = 'pause' | 'resume' | 'cancel'
 
@@ -105,6 +107,16 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         .update({ status: 'cancelled', error_message: 'Broadcast cancelled by user' })
         .eq('broadcast_id', id)
         .in('status', ['queued', 'sending'])
+
+      await writeAuditLog(supabaseAdmin(), {
+        actorUserId: user.id,
+        actorEmail: user.email ?? null,
+        actorRole: 'owner',
+        action: 'broadcast_cancelled',
+        businessId,
+        targetType: 'broadcasts',
+        targetId: id,
+      })
     }
 
     return NextResponse.json({ id, status: TARGET_STATUS[action] })

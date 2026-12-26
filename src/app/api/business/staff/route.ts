@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { inviteBusinessMember } from '@/lib/business/invite'
 import { requireOwnBusiness, loadPlanContext } from '@/lib/business/staff-access'
 import { canInviteStaff, maxStaff } from '@/lib/plans/features'
+import { writeAuditLog } from '@/lib/audit/log'
 
 const inviteStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -138,6 +139,16 @@ export async function POST(request: NextRequest) {
   if ('error' in result) {
     return NextResponse.json({ error: result.error }, { status: 500 })
   }
+
+  await writeAuditLog(db, {
+    actorUserId: caller.userId,
+    actorEmail: caller.email,
+    actorRole: 'owner',
+    action: 'member_invited',
+    businessId: caller.businessId,
+    targetType: 'business_users',
+    metadata: { email: parsed.data.email, role: 'staff' },
+  })
 
   return NextResponse.json(result, { status: 201 })
 }

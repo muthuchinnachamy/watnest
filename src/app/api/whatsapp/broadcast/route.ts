@@ -6,6 +6,7 @@ import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { isAllowedHeaderImageMime, MAX_HEADER_IMAGE_BYTES } from '@/lib/broadcasts/image-upload'
 import { BUTTON_ACTIONS } from '@/lib/broadcasts/button-actions'
+import { writeAuditLog } from '@/lib/audit/log'
 import type { ButtonAction } from '@/types'
 
 interface CreateBroadcastBody {
@@ -263,6 +264,17 @@ export async function POST(request: Request) {
         { status: 500 },
       )
     }
+
+    await writeAuditLog(admin, {
+      actorUserId: user.id,
+      actorEmail: user.email ?? null,
+      actorRole: 'owner',
+      action: 'broadcast_created',
+      businessId,
+      targetType: 'broadcasts',
+      targetId: broadcast.id as string,
+      metadata: { name: name.trim(), recipients: verifiedContactIds.length },
+    })
 
     const INSERT_BATCH_SIZE = 500
     for (let i = 0; i < verifiedContactIds.length; i += INSERT_BATCH_SIZE) {

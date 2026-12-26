@@ -44,6 +44,9 @@ vi.mock('@/lib/admin/admin-client', () => ({
           }),
         }
       }
+      if (table === 'audit_log') {
+        return { insert: async () => ({ error: null }) }
+      }
       // message_templates
       return {
         insert: (row: Record<string, unknown>) => {

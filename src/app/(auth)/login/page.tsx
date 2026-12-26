@@ -55,6 +55,11 @@ function LoginForm() {
       return;
     }
 
+    // P0 admin/client management Part F — Supabase Auth has no
+    // server-side hook in this app, so the login page itself fires
+    // this; fire-and-forget, a logging hiccup must never block login.
+    fetch("/api/auth/log-login", { method: "POST" }).catch(() => {});
+
     router.push("/dashboard");
   };
 

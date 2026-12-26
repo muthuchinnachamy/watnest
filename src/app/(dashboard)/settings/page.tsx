@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift, CreditCard } from 'lucide-react';
+import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift, CreditCard, History } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
@@ -16,6 +16,7 @@ import { TeamPanel } from '@/components/settings/team-panel';
 import { PlanPanel } from '@/components/settings/plan-panel';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
+import { ActivityPanel } from '@/components/settings/activity-panel';
 import { useBusinessRole } from '@/hooks/use-business-role';
 import { useAuth } from '@/hooks/use-auth';
 import { canAccessSettings } from '@/lib/business/roles';
@@ -32,6 +33,7 @@ const TAB_VALUES = [
   'appearance',
   'team',
   'plan',
+  'activity',
 ] as const;
 type TabValue = (typeof TAB_VALUES)[number];
 
@@ -175,6 +177,13 @@ export default function SettingsPage() {
             <CreditCard className="size-4" />
             Plan
           </TabsTrigger>
+          <TabsTrigger
+            value="activity"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <History className="size-4" />
+            Activity
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="profile" className="space-y-6">
@@ -244,6 +253,10 @@ export default function SettingsPage() {
 
         <TabsContent value="plan">
           <PlanPanel />
+        </TabsContent>
+
+        <TabsContent value="activity">
+          <ActivityPanel />
         </TabsContent>
       </Tabs>
     </div>

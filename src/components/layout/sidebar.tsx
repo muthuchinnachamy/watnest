@@ -93,7 +93,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
     isPlatformAdmin
       ? [
           ...navItems,
-          { href: "/admin/businesses", label: "Admin", icon: ShieldCheck },
+          { href: "/admin", label: "Admin", icon: ShieldCheck },
+          { href: "/admin/businesses", label: "Businesses", icon: ShieldCheck },
           { href: "/admin/leads", label: "Leads", icon: UserPlus },
           { href: "/admin/errors", label: "Errors", icon: AlertTriangle },
         ]

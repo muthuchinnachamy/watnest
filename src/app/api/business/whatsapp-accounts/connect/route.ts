@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { requireBusinessAccess } from '@/lib/business/access'
 import { connectWhatsAppNumber } from '@/lib/whatsapp/connect-number'
+import { writeAuditLog } from '@/lib/audit/log'
 
 const connectSchema = z.object({
   businessId: z.string().uuid().optional(),
@@ -53,6 +54,18 @@ export async function POST(request: NextRequest) {
     phoneNumberId: parsed.data.phoneNumberId,
     accessToken: systemToken,
   })
+
+  if (result.success) {
+    await writeAuditLog(db, {
+      actorUserId: caller.userId,
+      actorEmail: user.email ?? null,
+      actorRole: caller.isPlatformAdmin ? 'platform_admin' : 'owner',
+      action: 'whatsapp_connected',
+      businessId: caller.businessId,
+      targetType: 'whatsapp_accounts',
+      metadata: { phone_number_id: parsed.data.phoneNumberId },
+    })
+  }
 
   return NextResponse.json(result, { status: result.success ? 200 : 400 })
 }

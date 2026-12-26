@@ -16,6 +16,7 @@ import { buildButtonPayload } from './button-actions';
 import { getWhatsAppClient, type WhatsAppClient } from '@/lib/whatsapp/account-resolver';
 import { assertBusinessActive } from '@/lib/business/access';
 import { reportError } from '@/lib/errors/report';
+import { writeAuditLog } from '@/lib/audit/log';
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -276,6 +277,17 @@ async function finalizeIfDone(db: SupabaseClient, broadcastId: string): Promise<
       context: { broadcast_id: broadcastId },
     }).catch(() => {});
   }
+
+  await writeAuditLog(db, {
+    actorUserId: null,
+    actorEmail: null,
+    actorRole: 'system',
+    action: finalStatus === 'sent' ? 'broadcast_sent' : 'broadcast_failed',
+    businessId: (bc.business_id as string) ?? null,
+    targetType: 'broadcasts',
+    targetId: broadcastId,
+    metadata: { sent_count: bc.sent_count },
+  });
 }
 
 export async function runWorkerCycle(

@@ -14,6 +14,9 @@ vi.mock('@/lib/whatsapp/account-resolver', () => ({
   },
 }));
 
+vi.mock('@/lib/admin/admin-client', () => ({ supabaseAdmin: () => ({}) }));
+vi.mock('@/lib/audit/log', () => ({ writeAuditLog: async () => {} }));
+
 interface Row {
   [key: string]: unknown;
 }

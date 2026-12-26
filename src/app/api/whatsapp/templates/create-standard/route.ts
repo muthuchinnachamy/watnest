@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { requireBusinessAccess } from '@/lib/business/access'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { createStandardTemplates, TEMPLATE_DEFS } from '@/lib/whatsapp/templates'
+import { writeAuditLog } from '@/lib/audit/log'
 
 // Uploaded once via `npx tsx scripts/upload-template-assets.ts` —
 // a public Storage URL survives Vercel's serverless file tracing,
@@ -97,6 +98,19 @@ export async function POST(request: NextRequest) {
     imageBuffer,
     only,
   })
+
+  const succeeded = results.filter((r) => !r.result.startsWith('failed')).map((r) => r.name)
+  if (succeeded.length > 0) {
+    await writeAuditLog(db, {
+      actorUserId: caller.userId,
+      actorEmail: user.email ?? null,
+      actorRole: caller.isPlatformAdmin ? 'platform_admin' : 'owner',
+      action: 'template_submitted',
+      businessId: caller.businessId,
+      targetType: 'message_templates',
+      metadata: { names: succeeded },
+    })
+  }
 
   return NextResponse.json({
     results,

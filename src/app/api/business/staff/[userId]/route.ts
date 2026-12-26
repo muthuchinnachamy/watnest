@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { requireOwnBusiness } from '@/lib/business/staff-access'
 import { countOwners } from '@/lib/business/roles'
+import { writeAuditLog } from '@/lib/audit/log'
 
 const LAST_OWNER_ERROR = 'A business must always have at least one owner.'
 
@@ -54,6 +55,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
     .eq('user_id', userId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
+  await writeAuditLog(db, {
+    actorUserId: caller.userId,
+    actorEmail: caller.email,
+    actorRole: 'owner',
+    action: 'member_role_changed',
+    businessId: caller.businessId,
+    targetType: 'business_users',
+    targetId: userId,
+    metadata: { from: target.role, to: parsed.data.role },
+  })
+
   return NextResponse.json({ success: true })
 }
 
@@ -90,6 +102,17 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     .eq('business_id', caller.businessId)
     .eq('invited_user_id', userId)
     .eq('status', 'pending')
+
+  await writeAuditLog(db, {
+    actorUserId: caller.userId,
+    actorEmail: caller.email,
+    actorRole: 'owner',
+    action: 'member_removed',
+    businessId: caller.businessId,
+    targetType: 'business_users',
+    targetId: userId,
+    metadata: { role: target.role },
+  })
 
   return NextResponse.json({ success: true })
 }
