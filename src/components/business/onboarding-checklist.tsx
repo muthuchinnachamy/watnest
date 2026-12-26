@@ -8,7 +8,8 @@ export interface OnboardingChecklistItemView {
   key: string;
   label: string;
   done: boolean;
-  comingSoon?: boolean;
+  optional?: boolean;
+  note?: string | null;
 }
 
 export function OnboardingChecklist({ items }: { items: OnboardingChecklistItemView[] }) {
@@ -22,11 +23,12 @@ export function OnboardingChecklist({ items }: { items: OnboardingChecklistItemV
             <Circle className="size-4 text-slate-600" />
           )}
           <span className={cn(item.done ? 'text-white' : 'text-slate-400')}>{item.label}</span>
-          {item.comingSoon && (
+          {item.optional && (
             <Badge variant="outline" className="border-slate-700 text-[10px] text-slate-500">
-              Coming soon
+              Optional
             </Badge>
           )}
+          {item.note && <span className="text-xs text-slate-500">— {item.note}</span>}
         </li>
       ))}
     </ul>

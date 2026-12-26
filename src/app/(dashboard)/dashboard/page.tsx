@@ -36,10 +36,13 @@ import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { OnboardingChecklistCard } from '@/components/dashboard/onboarding-checklist-card'
 import { OwnerErrorBanner } from '@/components/dashboard/owner-error-banner'
+import { WelcomeScreen } from '@/components/dashboard/welcome-screen'
+import { useBusinessRole } from '@/hooks/use-business-role'
 
 type RangeDays = 7 | 30 | 90
 
 export default function DashboardPage() {
+  const { role } = useBusinessRole()
   const [metrics, setMetrics] = useState<MetricsBundle | null>(null)
   const [metricsLoading, setMetricsLoading] = useState(true)
 
@@ -138,6 +141,7 @@ export default function DashboardPage() {
         </p>
       </div>
 
+      {role === 'owner' && <WelcomeScreen />}
       <OwnerErrorBanner />
       <OnboardingChecklistCard />
 

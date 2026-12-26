@@ -6,6 +6,8 @@ import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { ShareOnboardingMessage } from '@/components/admin/share-onboarding-message';
 import {
   Dialog,
   DialogContent,
@@ -24,7 +26,19 @@ import {
 } from '@/components/ui/select';
 import { PLANS } from '@/lib/plans/features';
 
-const BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder', 'other'] as const;
+// Part H's industry list — legacy values ('dress', 'builder', etc.)
+// stay valid server-side (migration 056) but the wizard only offers
+// this list going forward.
+const BUSINESS_TYPES = ['dress_shop', 'real_estate', 'grocery', 'restaurant_catering', 'digital_marketing_agency', 'other'] as const;
+const LANGUAGES = ['en', 'ta', 'both'] as const;
+const BILLING_CYCLES = ['monthly', 'yearly'] as const;
+const CONNECTION_TYPES = ['api_only', 'coexistence'] as const;
+
+const LANGUAGE_LABELS: Record<(typeof LANGUAGES)[number], string> = { en: 'English', ta: 'Tamil', both: 'Both' };
+const CONNECTION_TYPE_LABELS: Record<(typeof CONNECTION_TYPES)[number], string> = {
+  api_only: 'API only',
+  coexistence: 'Coexistence (keeps the WhatsApp Business app)',
+};
 
 export interface CreateBusinessInitialValues {
   name?: string;
@@ -56,23 +70,37 @@ export function CreateBusinessDialog({
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState(initialValues?.name ?? '');
-  const [type, setType] = useState<string>(initialValues?.type ?? 'dress');
+  const [type, setType] = useState<string>(initialValues?.type ?? 'dress_shop');
   const [city, setCity] = useState(initialValues?.city ?? '');
   const [ownerName, setOwnerName] = useState(initialValues?.ownerName ?? '');
   const [ownerPhone, setOwnerPhone] = useState(initialValues?.ownerPhone ?? '');
   const [ownerEmail, setOwnerEmail] = useState(initialValues?.ownerEmail ?? '');
   const [plan, setPlan] = useState<string>(initialValues?.plan ?? 'business');
   const [logo, setLogo] = useState<File | null>(null);
+  const [language, setLanguage] = useState<string>('both');
+  const [billingCycle, setBillingCycle] = useState<string>('monthly');
+  const [setupFeePaid, setSetupFeePaid] = useState(false);
+  const [setupFeeReference, setSetupFeeReference] = useState('');
+  const [connectionType, setConnectionType] = useState<string>('api_only');
+  const [notes, setNotes] = useState('');
+  const [created, setCreated] = useState<CreatedBusiness | null>(null);
 
   function reset() {
     setName(initialValues?.name ?? '');
-    setType(initialValues?.type ?? 'dress');
+    setType(initialValues?.type ?? 'dress_shop');
     setCity(initialValues?.city ?? '');
     setOwnerName(initialValues?.ownerName ?? '');
     setOwnerPhone(initialValues?.ownerPhone ?? '');
     setOwnerEmail(initialValues?.ownerEmail ?? '');
     setPlan(initialValues?.plan ?? 'business');
     setLogo(null);
+    setLanguage('both');
+    setBillingCycle('monthly');
+    setSetupFeePaid(false);
+    setSetupFeeReference('');
+    setConnectionType('api_only');
+    setNotes('');
+    setCreated(null);
   }
 
   function handleOpenChange(next: boolean) {
@@ -92,6 +120,12 @@ export function CreateBusinessDialog({
       form.set('ownerPhone', ownerPhone);
       form.set('ownerEmail', ownerEmail);
       form.set('plan', plan);
+      form.set('language', language);
+      form.set('billingCycle', billingCycle);
+      form.set('setupFeePaid', String(setupFeePaid));
+      if (setupFeeReference) form.set('setupFeeReference', setupFeeReference);
+      form.set('connectionType', connectionType);
+      if (notes) form.set('notes', notes);
       if (logo) form.set('logo', logo);
 
       const res = await fetch('/api/admin/businesses', { method: 'POST', body: form });
@@ -101,7 +135,7 @@ export function CreateBusinessDialog({
         return;
       }
       toast.success(`${name} created — owner invite sent to ${ownerEmail}`);
-      setOpen(false);
+      setCreated(body.business);
       onCreated(body.business);
     } finally {
       setSaving(false);
@@ -119,14 +153,14 @@ export function CreateBusinessDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-3">
+          {!created && <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 flex flex-col gap-1.5">
               <Label htmlFor="biz-name">Business name</Label>
               <Input id="biz-name" value={name} onChange={(e) => setName(e.target.value)} required />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>Type</Label>
-              <Select value={type} onValueChange={(v) => setType(v ?? 'dress')}>
+              <Select value={type} onValueChange={(v) => setType(v ?? 'dress_shop')}>
                 <SelectTrigger className="w-full bg-slate-800 border-slate-700 text-white">
                   <SelectValue />
                 </SelectTrigger>
@@ -185,11 +219,89 @@ export function CreateBusinessDialog({
                 onChange={(e) => setLogo(e.target.files?.[0] ?? null)}
               />
             </div>
-          </div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Language</Label>
+              <Select value={language} onValueChange={(v) => setLanguage(v ?? 'both')}>
+                <SelectTrigger className="w-full bg-slate-800 border-slate-700 text-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-slate-800 border-slate-700">
+                  {LANGUAGES.map((l) => (
+                    <SelectItem key={l} value={l}>
+                      {LANGUAGE_LABELS[l]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Billing cycle</Label>
+              <Select value={billingCycle} onValueChange={(v) => setBillingCycle(v ?? 'monthly')}>
+                <SelectTrigger className="w-full bg-slate-800 border-slate-700 text-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-slate-800 border-slate-700">
+                  {BILLING_CYCLES.map((b) => (
+                    <SelectItem key={b} value={b} className="capitalize">
+                      {b}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Connection type</Label>
+              <Select value={connectionType} onValueChange={(v) => setConnectionType(v ?? 'api_only')}>
+                <SelectTrigger className="w-full bg-slate-800 border-slate-700 text-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-slate-800 border-slate-700">
+                  {CONNECTION_TYPES.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {CONNECTION_TYPE_LABELS[c]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                id="setup-fee-paid"
+                type="checkbox"
+                checked={setupFeePaid}
+                onChange={(e) => setSetupFeePaid(e.target.checked)}
+                className="size-4"
+              />
+              <Label htmlFor="setup-fee-paid">Setup fee paid</Label>
+            </div>
+            {setupFeePaid && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="setup-fee-ref">Payment reference</Label>
+                <Input id="setup-fee-ref" value={setupFeeReference} onChange={(e) => setSetupFeeReference(e.target.value)} />
+              </div>
+            )}
+            <div className="col-span-2 flex flex-col gap-1.5">
+              <Label htmlFor="biz-notes">Notes</Label>
+              <Textarea id="biz-notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
+            </div>
+          </div>}
+          {created ? (
+            <ShareOnboardingMessage
+              businessName={created.name}
+              ownerName={ownerName}
+              loginUrl={`${typeof window !== 'undefined' ? window.location.origin : ''}/login`}
+            />
+          ) : null}
           <DialogFooter>
-            <Button type="submit" disabled={saving}>
-              {saving ? 'Creating…' : 'Create business'}
-            </Button>
+            {created ? (
+              <Button type="button" onClick={() => setOpen(false)}>
+                Done
+              </Button>
+            ) : (
+              <Button type="submit" disabled={saving}>
+                {saving ? 'Creating…' : 'Create business'}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

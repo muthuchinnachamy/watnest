@@ -27,13 +27,18 @@ export function OnboardingChecklistCard() {
   }, []);
 
   if (!items) return null;
-  const allDone = items.every((item) => item.comingSoon || item.done);
+  const required = items.filter((item) => !item.optional);
+  const allDone = required.every((item) => item.done);
   if (allDone) return null;
+  const pct = required.length === 0 ? 0 : Math.round((required.filter((i) => i.done).length / required.length) * 100);
 
   return (
     <Card className="border-slate-800 bg-slate-900">
       <CardContent className="p-5">
-        <h3 className="text-sm font-semibold text-white">Get set up</h3>
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-white">Get set up</h3>
+          <span className="text-xs text-slate-400">{pct}%</span>
+        </div>
         <div className="mt-3">
           <OnboardingChecklist items={items} />
         </div>

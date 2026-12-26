@@ -284,6 +284,13 @@ export function QrOptInPanel({ businessId }: { businessId: string }) {
                 href={qrDataUrl}
                 download={`wacrm-qr-${source || 'optin'}.png`}
                 className="inline-flex"
+                onClick={() => {
+                  fetch('/api/business/qr-optin/mark-downloaded', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ businessId }),
+                  }).catch(() => {});
+                }}
               >
                 <Button
                   variant="outline"

@@ -6,7 +6,13 @@ import { isPlatformAdminEmail } from '@/lib/admin/platform-admin'
 import { inviteBusinessMember } from '@/lib/business/invite'
 import { isTrialEndingSoon, PLANS } from '@/lib/plans/features'
 
-const BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder', 'other'] as const
+// Keeps the legacy values alongside Part H's industry list (migration
+// 056 widens the CHECK the same way) — old businesses never get
+// remapped, the wizard just offers the new list going forward.
+const BUSINESS_TYPES = [
+  'dress', 'grocery', 'restaurant', 'builder', 'other',
+  'dress_shop', 'real_estate', 'restaurant_catering', 'digital_marketing_agency',
+] as const
 
 const createBusinessSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -16,6 +22,17 @@ const createBusinessSchema = z.object({
   ownerPhone: z.string().trim().min(1).max(32),
   ownerEmail: z.string().trim().toLowerCase().email(),
   plan: z.enum(PLANS).default('business'),
+  language: z.enum(['ta', 'en', 'both']).optional(),
+  billingCycle: z.enum(['monthly', 'yearly']).default('monthly'),
+  // FormData always sends strings — z.coerce.boolean() would treat
+  // the string "false" as truthy, so this compares explicitly instead.
+  setupFeePaid: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  setupFeeReference: z.string().trim().max(200).optional(),
+  connectionType: z.enum(['coexistence', 'api_only']).optional(),
+  notes: z.string().trim().max(2000).optional(),
 })
 
 /** Resolves the caller's email and 403s if they're not a platform admin. Returns null (after responding) when denied. */
@@ -145,6 +162,12 @@ export async function POST(request: NextRequest) {
     ownerPhone: form.get('ownerPhone'),
     ownerEmail: form.get('ownerEmail'),
     plan: form.get('plan') || undefined,
+    language: form.get('language') || undefined,
+    billingCycle: form.get('billingCycle') || undefined,
+    setupFeePaid: form.get('setupFeePaid') || undefined,
+    setupFeeReference: form.get('setupFeeReference') || undefined,
+    connectionType: form.get('connectionType') || undefined,
+    notes: form.get('notes') || undefined,
   })
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
@@ -165,8 +188,14 @@ export async function POST(request: NextRequest) {
       plan: input.plan,
       trial_ends_at: trialEndsAt,
       status: 'trial',
+      language: input.language ?? null,
+      billing_cycle: input.billingCycle,
+      setup_fee_paid: input.setupFeePaid,
+      setup_fee_reference: input.setupFeeReference ?? null,
+      connection_type: input.connectionType ?? null,
+      notes: input.notes ?? null,
     })
-    .select('id, name, type, city, plan, trial_ends_at, status, created_at')
+    .select('id, name, type, city, plan, trial_ends_at, status, created_at, language, connection_type')
     .single()
   if (insertErr || !business) {
     return NextResponse.json({ error: insertErr?.message ?? 'Failed to create business' }, { status: 500 })

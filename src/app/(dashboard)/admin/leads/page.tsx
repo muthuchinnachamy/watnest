@@ -23,11 +23,18 @@ import {
 } from '@/components/ui/select';
 import { CreateBusinessDialog } from '@/components/admin/create-business-dialog';
 
-// businesses.type (migration 026) only allows these — leads.business_type
-// (migration 040) can also be 'insurance_agent'/'real_estate_agent' off the
-// prospect flow's "individual" role branch, which don't map to a business
-// type, so the convert-to-business prefill falls back to 'other' for those.
-const VALID_BUSINESS_TYPES = new Set(['dress', 'grocery', 'restaurant', 'builder', 'other']);
+// leads.business_type (040) uses its own lead-qualification taxonomy,
+// unrelated to the "New client" dialog's industry list (Part H) — this
+// maps one onto the other for the convert-to-business prefill only.
+const BUSINESS_TYPE_TO_INDUSTRY: Record<string, string> = {
+  dress: 'dress_shop',
+  grocery: 'grocery',
+  restaurant: 'restaurant_catering',
+  builder: 'real_estate',
+  real_estate_agent: 'real_estate',
+  other: 'other',
+  insurance_agent: 'other',
+};
 
 type Stage = 'new' | 'called' | 'demo_done' | 'trial_started' | 'paid' | 'lost';
 const STAGES: readonly Stage[] = ['new', 'called', 'demo_done', 'trial_started', 'paid', 'lost'];
@@ -263,7 +270,7 @@ export default function AdminLeadsPage() {
                       initialValues={{
                         ownerName: lead.name ?? '',
                         ownerPhone: lead.phone,
-                        type: lead.business_type && VALID_BUSINESS_TYPES.has(lead.business_type) ? lead.business_type : 'other',
+                        type: (lead.business_type && BUSINESS_TYPE_TO_INDUSTRY[lead.business_type]) ?? 'other',
                         city: lead.area ?? '',
                         name: lead.name ? `${lead.name}'s shop` : '',
                       }}

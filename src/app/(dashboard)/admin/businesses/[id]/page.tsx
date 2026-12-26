@@ -39,7 +39,9 @@ interface ChecklistItem {
   key: string;
   label: string;
   done: boolean;
-  comingSoon?: boolean;
+  optional?: boolean;
+  manual?: boolean;
+  note?: string | null;
 }
 
 interface AuditEntry {
@@ -92,6 +94,9 @@ export default function AdminBusinessDetailPage() {
   const [sendingSummary, setSendingSummary] = useState<'monthly' | 'weekly' | null>(null);
   const [notesInput, setNotesInput] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
+
+  const [paymentNote, setPaymentNote] = useState('');
+  const [savingChecklist, setSavingChecklist] = useState(false);
   const [lifecycleDialog, setLifecycleDialog] = useState<'suspend' | 'archive' | 'reactivate' | null>(null);
   const [lifecycleReason, setLifecycleReason] = useState('');
   const [lifecycleSaving, setLifecycleSaving] = useState(false);
@@ -243,6 +248,28 @@ export default function AdminBusinessDetailPage() {
       toast.error(err instanceof Error ? err.message : 'Failed to save notes');
     } finally {
       setSavingNotes(false);
+    }
+  }
+
+  /** P0 admin/client management Part H: the only checklist item with
+   *  no auto signal — nothing in this app can observe Meta's
+   *  payment-method state, so an admin ticks it by hand with a note. */
+  async function handleSetPaymentMethodDone(done: boolean) {
+    setSavingChecklist(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}/checklist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ itemKey: 'payment_method_added', done, note: paymentNote || undefined }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Save failed (HTTP ${res.status})`);
+      toast.success('Checklist updated');
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update checklist');
+    } finally {
+      setSavingChecklist(false);
     }
   }
 
@@ -431,6 +458,23 @@ export default function AdminBusinessDetailPage() {
             <h3 className="text-sm font-semibold text-white">Onboarding checklist</h3>
             <div className="mt-3">
               <OnboardingChecklist items={checklist} />
+            </div>
+            <div className="mt-4 flex items-center gap-2 border-t border-slate-800 pt-4">
+              <Input
+                value={paymentNote}
+                onChange={(e) => setPaymentNote(e.target.value)}
+                placeholder="Note (optional) — e.g. confirmed by phone"
+                className="border-slate-700 bg-slate-950 text-white"
+              />
+              {checklist.find((i) => i.key === 'payment_method_added')?.done ? (
+                <Button size="sm" variant="outline" disabled={savingChecklist} onClick={() => handleSetPaymentMethodDone(false)}>
+                  Un-tick payment
+                </Button>
+              ) : (
+                <Button size="sm" disabled={savingChecklist} onClick={() => handleSetPaymentMethodDone(true)}>
+                  Tick payment added
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>
