@@ -11,6 +11,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { CreateBusinessDialog } from '@/components/admin/create-business-dialog';
 
@@ -40,6 +41,15 @@ const STATUS_CLASSES: Record<string, string> = {
   disconnected: 'bg-slate-500/10 text-slate-400 border-slate-500/20',
 };
 
+const LIFECYCLE_STATUS_CLASSES: Record<string, string> = {
+  trial: 'bg-sky-500/10 text-sky-300 border-sky-500/20',
+  active: 'bg-primary/10 text-primary border-primary/20',
+  suspended: 'bg-amber-500/10 text-amber-300 border-amber-500/20',
+  archived: 'bg-slate-800 text-slate-400 border-slate-600',
+};
+
+const LIFECYCLE_FILTERS = ['all', 'trial', 'active', 'suspended', 'archived'] as const;
+
 /**
  * Platform-admin-only cross-business view (M1-2). Gated at the
  * middleware/page level by PLATFORM_ADMIN_EMAILS (not profile.role,
@@ -51,6 +61,10 @@ export default function AdminBusinessesPage() {
   const [rows, setRows] = useState<AdminBusinessRow[] | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 'all' is the default list and deliberately excludes archived
+  // businesses (P0 Part B: "archive = hidden from the default list") —
+  // pick 'archived' explicitly to see them.
+  const [statusFilter, setStatusFilter] = useState<(typeof LIFECYCLE_FILTERS)[number]>('all');
 
   async function load() {
     const res = await fetch('/api/admin/businesses');
@@ -99,7 +113,21 @@ export default function AdminBusinessesPage() {
             Every business on the platform — owner, plan, WhatsApp account and onboarding progress.
           </p>
         </div>
-        <CreateBusinessDialog onCreated={load} />
+        <div className="flex items-center gap-2">
+          <Select value={statusFilter} onValueChange={(val) => setStatusFilter(val as (typeof LIFECYCLE_FILTERS)[number])}>
+            <SelectTrigger className="w-40 border-slate-700 bg-slate-900 text-white">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="border-slate-700 bg-slate-800">
+              {LIFECYCLE_FILTERS.map((f) => (
+                <SelectItem key={f} value={f} className="text-white capitalize focus:bg-slate-700 focus:text-white">
+                  {f === 'all' ? 'All (no archived)' : f}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <CreateBusinessDialog onCreated={load} />
+        </div>
       </div>
 
       {error && <p className="text-sm text-red-400">{error}</p>}
@@ -116,6 +144,7 @@ export default function AdminBusinessesPage() {
               <TableHead>Type / City</TableHead>
               <TableHead>Owner</TableHead>
               <TableHead>Plan</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Number status</TableHead>
               <TableHead>Opt-ins</TableHead>
               <TableHead>Last broadcast</TableHead>
@@ -123,7 +152,9 @@ export default function AdminBusinessesPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(rows ?? []).map((row) => (
+            {(rows ?? [])
+              .filter((row) => (statusFilter === 'all' ? row.status !== 'archived' : row.status === statusFilter))
+              .map((row) => (
               <TableRow key={row.id}>
                 <TableCell className="font-medium text-white">
                   <Link href={`/admin/businesses/${row.id}`} className="hover:underline">
@@ -144,6 +175,11 @@ export default function AdminBusinessesPage() {
                   )}
                 </TableCell>
                 <TableCell className="capitalize text-slate-300">{row.plan}</TableCell>
+                <TableCell>
+                  <Badge variant="outline" className={`capitalize ${LIFECYCLE_STATUS_CLASSES[row.status] ?? LIFECYCLE_STATUS_CLASSES.active}`}>
+                    {row.status}
+                  </Badge>
+                </TableCell>
                 <TableCell>
                   {row.whatsapp_account ? (
                     <Badge

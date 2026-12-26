@@ -568,6 +568,7 @@ export type AutomationStepConfig =
 export interface Automation {
   id: string;
   user_id: string;
+  business_id: string;
   name: string;
   description?: string;
   trigger_type: AutomationTriggerType;

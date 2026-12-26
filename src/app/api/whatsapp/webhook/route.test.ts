@@ -41,6 +41,10 @@ const state = vi.hoisted(() => ({
   // Phase 1 — a second business/number, used to prove routing by
   // phone_number_id actually resolves a different business/owner,
   // not a hardcoded one.
+  // P0 Part B — assertBusinessActive's gate. Defaults to 'active' so
+  // every existing test is unaffected; set to 'suspended'/'archived'
+  // in a dedicated test to prove outbound replies are cut off.
+  businessStatus: "active" as string,
   secondBusiness: {
     phoneNumberId: "pnid-2",
     businessId: "business-2",
@@ -317,7 +321,13 @@ vi.mock("@supabase/supabase-js", () => ({
             upsert: () => obj,
             then: (resolve, reject) => {
               const name = filterId === state.secondBusiness.businessId ? state.secondBusiness.name : "Test Shop";
-              return Promise.resolve({ data: { name }, error: null }).then(resolve, reject);
+              // status: defaults to 'active' so every existing test
+              // (none of which care about suspension) is unaffected;
+              // the suspended/archived gate tests below flip this.
+              return Promise.resolve({ data: { name, status: state.businessStatus }, error: null }).then(
+                resolve,
+                reject,
+              );
             },
           };
           return obj;
@@ -1428,6 +1438,31 @@ describe("processWebhook — built-in STOP/START keyword handling", () => {
     expect(state.contact.opt_in_status).toBe("pending");
     expect(engineSendTextMock).not.toHaveBeenCalled();
     expect(runAutomationsForTriggerMock).toHaveBeenCalled();
+  });
+
+  it("a suspended business's inbound message never reaches automations/flows (P0 Part B)", async () => {
+    state.businessStatus = "suspended";
+    try {
+      await processWebhook(makeWebhookPayload("wamid.SUSPENDED_1", "what are your store hours"));
+
+      expect(engineSendTextMock).not.toHaveBeenCalled();
+      expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+      expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+    } finally {
+      state.businessStatus = "active";
+    }
+  });
+
+  it("STOP still works for a suspended business (P0 Part B — opt-out is never gated)", async () => {
+    state.businessStatus = "suspended";
+    try {
+      await processWebhook(makeWebhookPayload("wamid.SUSPENDED_STOP_1", "STOP"));
+
+      expect(state.contact.opt_in_status).toBe("no");
+      expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    } finally {
+      state.businessStatus = "active";
+    }
   });
 });
 

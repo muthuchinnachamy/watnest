@@ -104,6 +104,19 @@ describe('POST /api/business/staff', () => {
     expect(body.error).toMatch(/upgrade/i);
   });
 
+  it('403s an invite for a suspended business, even under the seat limit (P0 Part B)', async () => {
+    state.user = { id: 'owner-1' };
+    state.membership = { business_id: 'biz-1', role: 'owner' };
+    state.business = { plan: 'pro', status: 'suspended', trial_ends_at: null };
+    const { POST } = await import('./route');
+    const res = await POST(
+      new Request('http://x', { method: 'POST', body: JSON.stringify({ email: 'a@b.com', fullName: 'A' }) }) as never,
+    );
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/suspended/i);
+  });
+
   it('allows the invite to proceed under the seat limit during an active trial', async () => {
     state.user = { id: 'owner-1' };
     state.membership = { business_id: 'biz-1', role: 'owner' };

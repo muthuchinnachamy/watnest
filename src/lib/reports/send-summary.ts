@@ -163,7 +163,13 @@ export async function runReportsCron(db: SupabaseClient, now: Date = new Date())
 
   if (!runMonthly && !runWeekly) return { ran: false }
 
-  const { data: businesses, error } = await db.from('businesses').select('id, plan, status, trial_ends_at').neq('status', 'paused')
+  // 'suspended'/'archived' businesses get no report — same statuses
+  // assertBusinessActive treats as inactive (migration 049 renamed
+  // 'paused' to 'suspended' and added 'archived').
+  const { data: businesses, error } = await db
+    .from('businesses')
+    .select('id, plan, status, trial_ends_at')
+    .in('status', ['trial', 'active'])
   if (error) throw new Error(error.message)
 
   type BusinessRow = BusinessPlanContext & { id: string }

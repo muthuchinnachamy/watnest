@@ -14,6 +14,7 @@ import {
 import { sendTemplateWithFallbacks } from './template-send';
 import { buildButtonPayload } from './button-actions';
 import { getWhatsAppClient, type WhatsAppClient } from '@/lib/whatsapp/account-resolver';
+import { assertBusinessActive } from '@/lib/business/access';
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -348,6 +349,11 @@ export async function runWorkerCycle(
     const clients = new Map<string, WhatsAppClient>();
     await Promise.all(
       uniqueBusinessIds.map(async (businessId) => {
+        // A suspended/archived business's rows fall through the same
+        // "no client" path below as any resolution failure (marked
+        // failed, not sent) — not calling getWhatsAppClient at all for
+        // one just skips the Meta round trip.
+        if (!(await assertBusinessActive(db, businessId))) return;
         try {
           clients.set(businessId, await getWhatsAppClient(db, { businessId }));
         } catch (err) {

@@ -242,9 +242,17 @@ describe('runReportsCron', () => {
     expect(result).not.toHaveProperty('weekly')
   })
 
-  it('excludes a paused business from either run', async () => {
+  it('excludes a suspended business from either run', async () => {
     const db = makeFakeDb(
-      baseTables({ businesses: [{ id: BIZ, plan: 'pro', status: 'paused', trial_ends_at: null }] }),
+      baseTables({ businesses: [{ id: BIZ, plan: 'pro', status: 'suspended', trial_ends_at: null }] }),
+    )
+    const result = (await runReportsCron(db, new Date('2026-07-01T00:00:00Z'))) as { monthly: { sent: number; skipped: number; failed: number } }
+    expect(result.monthly).toEqual({ sent: 0, skipped: 0, failed: 0 })
+  })
+
+  it('excludes an archived business from either run', async () => {
+    const db = makeFakeDb(
+      baseTables({ businesses: [{ id: BIZ, plan: 'pro', status: 'archived', trial_ends_at: null }] }),
     )
     const result = (await runReportsCron(db, new Date('2026-07-01T00:00:00Z'))) as { monthly: { sent: number; skipped: number; failed: number } }
     expect(result.monthly).toEqual({ sent: 0, skipped: 0, failed: 0 })

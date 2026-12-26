@@ -8,8 +8,17 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart, Ban, RotateCcw, Archive } from 'lucide-react';
 import { PLANS, STAFF_LIMIT, type Plan } from '@/lib/plans/features';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
@@ -49,6 +58,10 @@ interface Detail {
     status: string;
     trial_ends_at: string | null;
     owner_phone: string | null;
+    suspended_reason: string | null;
+    suspended_at: string | null;
+    archived_at: string | null;
+    notes: string | null;
     created_at: string;
   };
   members: Member[];
@@ -74,29 +87,39 @@ export default function AdminBusinessDetailPage() {
   const [planInput, setPlanInput] = useState<Plan>('starter');
   const [savingPlan, setSavingPlan] = useState(false);
   const [sendingSummary, setSendingSummary] = useState<'monthly' | 'weekly' | null>(null);
+  const [notesInput, setNotesInput] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [lifecycleDialog, setLifecycleDialog] = useState<'suspend' | 'archive' | 'reactivate' | null>(null);
+  const [lifecycleReason, setLifecycleReason] = useState('');
+  const [lifecycleSaving, setLifecycleSaving] = useState(false);
+
+  async function reload() {
+    const res = await fetch(`/api/admin/businesses/${params.id}`);
+    if (res.status === 403) {
+      setForbidden(true);
+      return;
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      setError(body.error ?? `Request failed: ${res.status}`);
+      return;
+    }
+    const json = await res.json();
+    setData(json);
+    setOwnerPhoneInput(json.business.owner_phone ?? '');
+    setPlanInput(json.business.plan as Plan);
+    setNotesInput(json.business.notes ?? '');
+  }
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const res = await fetch(`/api/admin/businesses/${params.id}`);
-      if (cancelled) return;
-      if (res.status === 403) {
-        setForbidden(true);
-        return;
-      }
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        setError(body.error ?? `Request failed: ${res.status}`);
-        return;
-      }
-      const json = await res.json();
-      setData(json);
-      setOwnerPhoneInput(json.business.owner_phone ?? '');
-      setPlanInput(json.business.plan as Plan);
+      if (!cancelled) await reload();
     })();
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.id]);
 
   if (forbidden) {
@@ -202,15 +225,83 @@ export default function AdminBusinessDetailPage() {
     }
   }
 
+  async function handleSaveNotes() {
+    setSavingNotes(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notes: notesInput }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Save failed (HTTP ${res.status})`);
+      toast.success('Notes saved');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to save notes');
+    } finally {
+      setSavingNotes(false);
+    }
+  }
+
+  /** P0 admin/client management Part B: suspend/archive require a
+   *  reason (enforced server-side too — this just avoids a round trip
+   *  for the obvious case); reactivate needs none. Every call re-fetches
+   *  the business so the status badge, action buttons and activity feed
+   *  below all reflect the new state immediately. */
+  async function handleLifecycleConfirm() {
+    if (!lifecycleDialog) return;
+    const status = lifecycleDialog === 'reactivate' ? 'active' : lifecycleDialog === 'suspend' ? 'suspended' : 'archived';
+    if (status !== 'active' && lifecycleReason.trim() === '') {
+      toast.error('A reason is required');
+      return;
+    }
+    setLifecycleSaving(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, reason: status === 'active' ? undefined : lifecycleReason }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Save failed (HTTP ${res.status})`);
+      toast.success(
+        status === 'active' ? 'Business reactivated' : status === 'suspended' ? 'Business suspended' : 'Business archived',
+      );
+      setLifecycleDialog(null);
+      setLifecycleReason('');
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update business status');
+    } finally {
+      setLifecycleSaving(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-bold text-white">{business.name}</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
+          {business.name}
+          <Badge
+            variant="outline"
+            className={
+              business.status === 'suspended'
+                ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                : business.status === 'archived'
+                  ? 'border-slate-600 bg-slate-800 text-slate-400'
+                  : 'border-primary/20 bg-primary/10 text-primary capitalize'
+            }
+          >
+            {business.status}
+          </Badge>
+        </h1>
         <p className="mt-1 text-sm text-slate-400 capitalize">
-          {business.type ?? '—'} {business.city ? `· ${business.city}` : ''} · {business.plan} plan ·{' '}
-          <span className="capitalize">{business.status}</span>
+          {business.type ?? '—'} {business.city ? `· ${business.city}` : ''} · {business.plan} plan
         </p>
+        {business.suspended_reason && (business.status === 'suspended' || business.status === 'archived') && (
+          <p className="mt-1 text-sm text-slate-500">Reason: {business.suspended_reason}</p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -242,6 +333,39 @@ export default function AdminBusinessDetailPage() {
           <Send className={`size-3.5 ${sendingSummary === 'weekly' ? 'animate-pulse' : ''}`} />
           Send weekly summary
         </Button>
+        {business.status !== 'suspended' && business.status !== 'archived' && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLifecycleDialog('suspend')}
+            className="border-amber-700/50 bg-transparent text-amber-400 hover:bg-amber-500/10"
+          >
+            <Ban className="size-3.5" />
+            Suspend
+          </Button>
+        )}
+        {(business.status === 'suspended' || business.status === 'archived') && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLifecycleDialog('reactivate')}
+            className="border-primary/40 bg-transparent text-primary hover:bg-primary/10"
+          >
+            <RotateCcw className="size-3.5" />
+            Reactivate
+          </Button>
+        )}
+        {business.status !== 'archived' && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setLifecycleDialog('archive')}
+            className="border-red-900/50 bg-transparent text-red-400 hover:bg-red-500/10"
+          >
+            <Archive className="size-3.5" />
+            Archive
+          </Button>
+        )}
       </div>
       </div>
 
@@ -354,6 +478,22 @@ export default function AdminBusinessDetailPage() {
 
       <Card className="border-slate-800 bg-slate-900">
         <CardContent className="p-5">
+          <h3 className="text-sm font-semibold text-white">Notes</h3>
+          <p className="mt-1 text-sm text-slate-500">Admin-only — never shown to the business.</p>
+          <Textarea
+            value={notesInput}
+            onChange={(e) => setNotesInput(e.target.value)}
+            rows={4}
+            className="mt-3 border-slate-700 bg-slate-950 text-white"
+          />
+          <Button size="sm" className="mt-3" onClick={handleSaveNotes} disabled={savingNotes}>
+            {savingNotes ? 'Saving…' : 'Save notes'}
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="border-slate-800 bg-slate-900">
+        <CardContent className="p-5">
           <h3 className="text-sm font-semibold text-white">Recent admin activity</h3>
           <ul className="mt-3 space-y-2">
             {audit_log.length === 0 && <li className="text-sm text-slate-500">No activity yet.</li>}
@@ -366,6 +506,42 @@ export default function AdminBusinessDetailPage() {
           </ul>
         </CardContent>
       </Card>
+
+      <Dialog open={lifecycleDialog !== null} onOpenChange={(open) => !open && setLifecycleDialog(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {lifecycleDialog === 'suspend' && 'Suspend this business?'}
+              {lifecycleDialog === 'archive' && 'Archive this business?'}
+              {lifecycleDialog === 'reactivate' && 'Reactivate this business?'}
+            </DialogTitle>
+            <DialogDescription>
+              {lifecycleDialog === 'suspend' &&
+                'The owner and staff will see a full-screen "Account suspended" page. Broadcasts, scheduled sends and auto-replies stop — inbound messages keep being stored and STOP still works.'}
+              {lifecycleDialog === 'archive' &&
+                'Same effect as suspend, and this business is hidden from the default admin list. Use this for a closed/churned account.'}
+              {lifecycleDialog === 'reactivate' && 'Restores full access immediately — everything resumes as before.'}
+            </DialogDescription>
+          </DialogHeader>
+          {lifecycleDialog !== 'reactivate' && (
+            <Textarea
+              value={lifecycleReason}
+              onChange={(e) => setLifecycleReason(e.target.value)}
+              placeholder="Reason (required) — shown in the audit log"
+              rows={3}
+              className="border-slate-700 bg-slate-950 text-white"
+            />
+          )}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setLifecycleDialog(null)} disabled={lifecycleSaving}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={handleLifecycleConfirm} disabled={lifecycleSaving}>
+              {lifecycleSaving ? 'Saving…' : 'Confirm'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

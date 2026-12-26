@@ -51,3 +51,20 @@ export async function requireBusinessAccess(
   return null
 }
 
+/**
+ * P0 admin/client management Part B: one helper for "is this business
+ * allowed to do anything right now", shared by every write API, the
+ * broadcast worker, the cron jobs and the flow/webhook auto-reply
+ * dispatch — so a suspended/archived business is cut off everywhere
+ * in one place instead of route-by-route. 'trial' and 'active' both
+ * count as active (trial_ends_at is respected for display only, not
+ * auto-suspension, per the P0 decision — no cron flips a trial to
+ * suspended yet). Fails closed: a business row that's gone missing
+ * entirely is not active.
+ */
+export async function assertBusinessActive(db: SupabaseClient, businessId: string): Promise<boolean> {
+  const { data } = await db.from('businesses').select('status').eq('id', businessId).maybeSingle()
+  const status = (data as { status?: string } | null)?.status
+  return status === 'trial' || status === 'active'
+}
+

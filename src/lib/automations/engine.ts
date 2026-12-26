@@ -16,6 +16,7 @@ import type {
 } from '@/types'
 import { supabaseAdmin } from './admin-client'
 import { engineSendText, engineSendTemplate } from './meta-send'
+import { assertBusinessActive } from '@/lib/business/access'
 
 // ------------------------------------------------------------
 // Public API
@@ -151,6 +152,15 @@ export async function resumePendingExecution(pending: {
 
   if (error || !automation) {
     console.error('[automations] resume: missing automation', pending.automation_id, error)
+    await markPending(pending.id, 'failed')
+    return
+  }
+
+  // Cron-driven resume (unlike runAutomationsForTrigger, which is only
+  // ever called from the already-gated webhook path) — a business
+  // suspended/archived after the wait step was scheduled must not get
+  // a resumed send today.
+  if (!(await assertBusinessActive(db, (automation as Automation).business_id))) {
     await markPending(pending.id, 'failed')
     return
   }

@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { requireBusinessAccess } from './access'
+import { requireBusinessAccess, assertBusinessActive } from './access'
 
 // T9's /api/reports route is the first caller that makes "staff
 // cannot open /reports" an explicit, spec-named requirement — this
@@ -63,5 +63,31 @@ describe('requireBusinessAccess', () => {
     const db = makeFakeDb([])
     const caller = await requireBusinessAccess(db, { id: 'admin-1', email: 'admin@watnest.com' }, BIZ)
     expect(caller).toEqual({ userId: 'admin-1', businessId: BIZ, isPlatformAdmin: true })
+  })
+})
+
+function makeStatusDb(status: string | null) {
+  function from() {
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      maybeSingle: async () => ({ data: status === null ? null : { status }, error: null }),
+    }
+    return builder
+  }
+  return { from } as unknown as SupabaseClient
+}
+
+describe('assertBusinessActive', () => {
+  it.each(['trial', 'active'])('treats %s as active', async (status) => {
+    expect(await assertBusinessActive(makeStatusDb(status), BIZ)).toBe(true)
+  })
+
+  it.each(['suspended', 'archived'])('treats %s as not active', async (status) => {
+    expect(await assertBusinessActive(makeStatusDb(status), BIZ)).toBe(false)
+  })
+
+  it('fails closed when the business row is missing', async () => {
+    expect(await assertBusinessActive(makeStatusDb(null), BIZ)).toBe(false)
   })
 })

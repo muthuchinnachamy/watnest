@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
+import { assertBusinessActive } from '@/lib/business/access'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { parseMetaStatusError } from '@/lib/whatsapp/meta-error-hints'
 import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
@@ -973,6 +974,16 @@ async function processMessage(
     // otherwise swallow "STOP" as if it were the literal answer.
     const consentSettings = await resolveConsentSettings(supabaseAdmin(), config.business_id)
     const consentClassification = classifyConsentKeyword(contentText, consentSettings.keywords)
+
+    // Suspended/archived business: every reply below this point stops
+    // (prospect flow, catalog, greeting, QR/keyword opt-in, flows,
+    // automations) — EXCEPT the opt_out (STOP) branch further down,
+    // which must always work regardless of business status. The
+    // message itself is already stored above this block either way —
+    // only outbound replies are gated here.
+    if (consentClassification !== 'opt_out' && !(await assertBusinessActive(supabaseAdmin(), config.business_id))) {
+      return
+    }
 
     // "START" restarts the whole guided prospect flow from Step 2
     // (language) — checked first, before anything could misread it as

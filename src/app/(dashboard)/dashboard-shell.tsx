@@ -19,13 +19,44 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
+  // P0 admin/client management Part B: a suspended/archived business's
+  // owner/staff gets bounced to the full-screen /suspended page before
+  // any dashboard chrome renders. A platform admin has no business_users
+  // row of their own, so /api/business/status returns business: null for
+  // them and this never fires. `checked` guards against a flash of real
+  // content before the check resolves.
+  const [blocked, setBlocked] = useState(false);
+  const [statusChecked, setStatusChecked] = useState(false);
+
   useEffect(() => {
     if (!loading && !user) {
       router.push("/login");
     }
   }, [user, loading, router]);
 
-  if (loading) {
+  useEffect(() => {
+    if (loading || !user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/business/status");
+        if (cancelled || !res.ok) return;
+        const body = await res.json();
+        const status = body.business?.status as string | undefined;
+        if (status === "suspended" || status === "archived") {
+          setBlocked(true);
+          router.push("/suspended");
+        }
+      } finally {
+        if (!cancelled) setStatusChecked(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user, loading, router]);
+
+  if (loading || (!loading && user && !statusChecked)) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950">
         <div className="flex flex-col items-center gap-3">
@@ -36,7 +67,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user) return null;
+  if (!user || blocked) return null;
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-950 print:h-auto print:overflow-visible print:bg-white">

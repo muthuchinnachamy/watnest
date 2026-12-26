@@ -101,6 +101,9 @@ export async function POST(request: NextRequest) {
   const db = supabaseAdmin()
 
   const planContext = await loadPlanContext(db, caller.businessId)
+  if (planContext.status !== 'trial' && planContext.status !== 'active') {
+    return NextResponse.json({ error: 'This business is suspended. Contact Home Button to reactivate it.' }, { status: 403 })
+  }
   const { count: staffCount } = await db
     .from('business_users')
     .select('user_id', { count: 'exact', head: true })

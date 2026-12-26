@@ -20,6 +20,10 @@ function makeFakeDb(seed: {
   business_users: Row[];
   whatsapp_accounts: Row[];
   contact_custom_values?: Row[];
+  /** Defaults every business referenced by business_users to status
+   *  'active' — only pass this to test the suspended/archived skip
+   *  path (assertBusinessActive) itself. */
+  businesses?: Row[];
 }) {
   const tables: Record<string, Row[]> = {
     broadcasts: seed.broadcasts,
@@ -28,6 +32,9 @@ function makeFakeDb(seed: {
     business_users: seed.business_users,
     whatsapp_accounts: seed.whatsapp_accounts,
     contact_custom_values: seed.contact_custom_values ?? [],
+    businesses:
+      seed.businesses ??
+      [...new Set(seed.business_users.map((bu) => bu.business_id as string))].map((id) => ({ id, status: 'active' })),
   };
 
   function from(table: string) {
@@ -372,6 +379,40 @@ describe('runWorkerCycle — per-row outcomes', () => {
     expect(summary.failed).toBe(1);
     expect(send).not.toHaveBeenCalled();
     expect(db.__tables.broadcast_recipients[0].error_message).toBe('Invalid phone number format');
+  });
+
+  it('fails a recipient immediately for a suspended business, without a Meta call (assertBusinessActive)', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow()],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      business_users: [businessUserRow()],
+      whatsapp_accounts: [accountRow()],
+      businesses: [{ id: 'business-1', status: 'suspended' }],
+    });
+    const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
+
+    const summary = await runWorkerCycle(db, { send });
+
+    expect(summary.failed).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('fails a recipient immediately for an archived business, without a Meta call', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow()],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      business_users: [businessUserRow()],
+      whatsapp_accounts: [accountRow()],
+      businesses: [{ id: 'business-1', status: 'archived' }],
+    });
+    const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
+
+    const summary = await runWorkerCycle(db, { send });
+
+    expect(summary.failed).toBe(1);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('requeues a retryable Meta error (429) with a 1-minute backoff run_at', async () => {

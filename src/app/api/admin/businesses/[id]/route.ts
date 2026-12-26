@@ -31,7 +31,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   const { data: business, error: bizErr } = await db
     .from('businesses')
-    .select('id, name, type, city, logo_url, plan, status, trial_ends_at, owner_phone, created_at')
+    .select(
+      'id, name, type, city, logo_url, plan, status, trial_ends_at, owner_phone, suspended_reason, suspended_at, archived_at, notes, created_at',
+    )
     .eq('id', businessId)
     .maybeSingle()
   if (bizErr || !business) {
@@ -88,25 +90,44 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   })
 }
 
+const LIFECYCLE_STATUSES = ['active', 'suspended', 'archived'] as const
+
 const patchSchema = z
   .object({
     owner_phone: z.string().refine(isValidE164, 'Must be a valid E.164 phone number (e.g. +919876543210)').optional(),
     plan: z.enum(PLANS).optional(),
+    status: z.enum(LIFECYCLE_STATUSES).optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
+    notes: z.string().trim().max(5000).optional(),
   })
-  .refine((data) => data.owner_phone !== undefined || data.plan !== undefined, {
-    message: 'Provide at least one field to update',
+  .refine(
+    (data) =>
+      data.owner_phone !== undefined ||
+      data.plan !== undefined ||
+      data.status !== undefined ||
+      data.notes !== undefined,
+    { message: 'Provide at least one field to update' },
+  )
+  .refine((data) => data.status !== 'suspended' || !!data.reason, {
+    message: 'A reason is required to suspend a business',
+  })
+  .refine((data) => data.status !== 'archived' || !!data.reason, {
+    message: 'A reason is required to archive a business',
   })
 
 /**
  * PATCH /api/admin/businesses/[id] — self-serve fields a platform
  * admin can edit directly: the owner's personal phone the
  * results_summary_v1 WhatsApp summary is sent to (T9, migration 032),
- * and the business's plan (M1-5's starter/growth/pro — controls the
- * staff-seat limit and feature gates in src/lib/plans/features.ts).
- * Plan is otherwise only ever set once, at creation
- * (POST /api/admin/businesses) — this is the only way to change it
- * afterwards. Nothing else about a business is editable through this
- * route yet.
+ * the business's plan (M1-5 — controls the staff-seat limit and
+ * feature gates in src/lib/plans/features.ts), admin-only notes, and
+ * (P0 admin/client management Part B) the lifecycle status —
+ * suspend/reactivate/archive. Every field change is its own audit_log
+ * row; a status change additionally requires `reason` for
+ * suspend/archive (reactivate needs none) and clears the
+ * suspended_reason/suspended_at/archived_at columns when reactivating,
+ * since the whole point of those columns is "why is this business
+ * blocked right now" — nothing to say once it isn't.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id: businessId } = await params
@@ -128,14 +149,39 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const db = supabaseAdmin()
 
   let previousPlan: string | null = null
-  if (parsed.data.plan !== undefined) {
-    const { data: current } = await db.from('businesses').select('plan').eq('id', businessId).maybeSingle()
+  let previousStatus: string | null = null
+  if (parsed.data.plan !== undefined || parsed.data.status !== undefined) {
+    const { data: current } = await db.from('businesses').select('plan, status').eq('id', businessId).maybeSingle()
     previousPlan = (current?.plan as string | undefined) ?? null
+    previousStatus = (current?.status as string | undefined) ?? null
   }
 
-  const updates: { owner_phone?: string; plan?: (typeof PLANS)[number] } = {}
+  const updates: {
+    owner_phone?: string
+    plan?: (typeof PLANS)[number]
+    status?: (typeof LIFECYCLE_STATUSES)[number]
+    notes?: string
+    suspended_reason?: string | null
+    suspended_at?: string | null
+    archived_at?: string | null
+  } = {}
   if (parsed.data.owner_phone !== undefined) updates.owner_phone = parsed.data.owner_phone
   if (parsed.data.plan !== undefined) updates.plan = parsed.data.plan
+  if (parsed.data.notes !== undefined) updates.notes = parsed.data.notes
+  if (parsed.data.status !== undefined) {
+    updates.status = parsed.data.status
+    if (parsed.data.status === 'suspended') {
+      updates.suspended_reason = parsed.data.reason ?? null
+      updates.suspended_at = new Date().toISOString()
+    } else if (parsed.data.status === 'archived') {
+      updates.suspended_reason = parsed.data.reason ?? null
+      updates.archived_at = new Date().toISOString()
+    } else {
+      updates.suspended_reason = null
+      updates.suspended_at = null
+      updates.archived_at = null
+    }
+  }
 
   const { error } = await db.from('businesses').update(updates).eq('id', businessId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
@@ -156,6 +202,30 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       action: 'admin_updated_plan',
       target_business_id: businessId,
       metadata: { from: previousPlan, to: parsed.data.plan },
+    })
+  }
+  if (parsed.data.notes !== undefined) {
+    await db.from('audit_log').insert({
+      admin_user_id: user.id,
+      admin_email: user.email,
+      action: 'admin_updated_notes',
+      target_business_id: businessId,
+      metadata: {},
+    })
+  }
+  if (parsed.data.status !== undefined) {
+    const action =
+      parsed.data.status === 'suspended'
+        ? 'business_suspended'
+        : parsed.data.status === 'archived'
+          ? 'business_archived'
+          : 'business_reactivated'
+    await db.from('audit_log').insert({
+      admin_user_id: user.id,
+      admin_email: user.email,
+      action,
+      target_business_id: businessId,
+      metadata: { from: previousStatus, to: parsed.data.status, reason: parsed.data.reason ?? null },
     })
   }
 
