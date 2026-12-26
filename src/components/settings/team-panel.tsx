@@ -2,12 +2,21 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Loader2, UserPlus } from 'lucide-react';
+import { Loader2, UserPlus, Send, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
 
 interface Member {
   user_id: string;
@@ -15,6 +24,7 @@ interface Member {
   full_name: string | null;
   email: string | null;
   created_at: string;
+  invite_status: 'pending' | 'accepted' | null;
 }
 
 /**
@@ -31,6 +41,10 @@ export function TeamPanel() {
   const [plan, setPlan] = useState<string | null>(null);
   const [staffLimit, setStaffLimit] = useState<number | null>(null);
   const [canInviteMore, setCanInviteMore] = useState(true);
+  const [savingRole, setSavingRole] = useState<string | null>(null);
+  const [resending, setResending] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   async function fetchRoster() {
     const res = await fetch('/api/business/staff');
@@ -66,6 +80,62 @@ export function TeamPanel() {
       fetchRoster();
     } finally {
       setInviting(false);
+    }
+  }
+
+  /** P0 admin/client management Part C: 409 here means the last-owner
+   *  invariant (server-side, src/lib/business/roles.ts's countOwners)
+   *  rejected the change — surfaced as a toast, roster left as-is. */
+  async function handleRoleChange(member: Member, role: 'owner' | 'staff') {
+    setSavingRole(member.user_id);
+    try {
+      const res = await fetch(`/api/business/staff/${member.user_id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        toast.error(body.error ?? 'Failed to change role');
+        return;
+      }
+      toast.success(`${member.full_name ?? member.email} is now ${role}`);
+      fetchRoster();
+    } finally {
+      setSavingRole(null);
+    }
+  }
+
+  async function handleResend(member: Member) {
+    setResending(member.user_id);
+    try {
+      const res = await fetch(`/api/business/staff/${member.user_id}/resend`, { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) {
+        toast.error(body.error ?? 'Failed to resend invite');
+        return;
+      }
+      toast.success(`Invite re-sent to ${member.email}`);
+    } finally {
+      setResending(null);
+    }
+  }
+
+  async function handleConfirmRemove() {
+    if (!removeTarget) return;
+    setRemoving(true);
+    try {
+      const res = await fetch(`/api/business/staff/${removeTarget.user_id}`, { method: 'DELETE' });
+      const body = await res.json();
+      if (!res.ok) {
+        toast.error(body.error ?? 'Failed to remove member');
+        return;
+      }
+      toast.success(removeTarget.invite_status === 'pending' ? 'Invite revoked' : 'Member removed');
+      setRemoveTarget(null);
+      fetchRoster();
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -125,21 +195,91 @@ export function TeamPanel() {
             </div>
           ) : (
             <ul className="mt-3 divide-y divide-slate-800">
-              {members.map((m) => (
-                <li key={m.user_id} className="flex items-center justify-between py-2.5">
-                  <div>
-                    <p className="text-sm text-white">{m.full_name ?? m.email}</p>
-                    <p className="text-xs text-slate-500">{m.email}</p>
-                  </div>
-                  <Badge variant="outline" className="border-slate-700 text-slate-300 capitalize">
-                    {m.role}
-                  </Badge>
-                </li>
-              ))}
+              {members.map((m) => {
+                const ownerCount = members.filter((x) => x.role === 'owner').length;
+                const isLastOwner = m.role === 'owner' && ownerCount <= 1;
+                return (
+                  <li key={m.user_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                    <div>
+                      <p className="text-sm text-white">{m.full_name ?? m.email}</p>
+                      <p className="text-xs text-slate-500">{m.email}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {m.invite_status === 'pending' && (
+                        <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">Invited</Badge>
+                      )}
+                      <Select
+                        value={m.role}
+                        onValueChange={(val) => handleRoleChange(m, val as 'owner' | 'staff')}
+                        disabled={savingRole === m.user_id || isLastOwner}
+                      >
+                        <SelectTrigger className="h-8 w-24 border-slate-700 bg-slate-950 text-white capitalize">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="border-slate-700 bg-slate-800">
+                          <SelectItem value="owner" className="text-white focus:bg-slate-700 focus:text-white">
+                            Owner
+                          </SelectItem>
+                          <SelectItem value="staff" className="text-white focus:bg-slate-700 focus:text-white">
+                            Staff
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {m.invite_status === 'pending' && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="size-8 border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800"
+                          title="Resend invite"
+                          disabled={resending === m.user_id}
+                          onClick={() => handleResend(m)}
+                        >
+                          <Send className="size-3.5" />
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="size-8 border-red-900/50 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
+                        title={m.invite_status === 'pending' ? 'Revoke invite' : 'Remove from team'}
+                        disabled={isLastOwner}
+                        onClick={() => setRemoveTarget(m)}
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </CardContent>
       </Card>
+
+      <Dialog open={removeTarget !== null} onOpenChange={(open) => !open && setRemoveTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {removeTarget?.invite_status === 'pending' ? 'Revoke this invite?' : 'Remove this team member?'}
+            </DialogTitle>
+            <DialogDescription>
+              {removeTarget?.invite_status === 'pending'
+                ? `${removeTarget?.email} hasn't accepted yet. They'll no longer be able to use the invite link.`
+                : `${removeTarget?.full_name ?? removeTarget?.email} will immediately lose access to this business.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setRemoveTarget(null)} disabled={removing}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={handleConfirmRemove} disabled={removing}>
+              {removing ? 'Removing…' : 'Confirm'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

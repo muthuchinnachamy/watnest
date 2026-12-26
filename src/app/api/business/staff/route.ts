@@ -1,45 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
-import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { inviteBusinessMember } from '@/lib/business/invite'
-import { canInviteStaff, maxStaff, type BusinessPlanContext } from '@/lib/plans/features'
+import { requireOwnBusiness, loadPlanContext } from '@/lib/business/staff-access'
+import { canInviteStaff, maxStaff } from '@/lib/plans/features'
 
 const inviteStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   fullName: z.string().trim().min(1).max(200),
 })
-
-/** The caller's own business, only if they're its owner — staff can't invite staff. */
-async function requireOwnBusiness(): Promise<{ userId: string; businessId: string } | null> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return null
-
-  const { data: membership } = await supabase
-    .from('business_users')
-    .select('business_id, role')
-    .eq('user_id', user.id)
-    .eq('role', 'owner')
-    .maybeSingle()
-  if (!membership) return null
-
-  return { userId: user.id, businessId: membership.business_id as string }
-}
-
-async function loadPlanContext(
-  db: ReturnType<typeof supabaseAdmin>,
-  businessId: string,
-): Promise<BusinessPlanContext> {
-  const { data: biz } = await db
-    .from('businesses')
-    .select('plan, status, trial_ends_at')
-    .eq('id', businessId)
-    .single()
-  return biz as BusinessPlanContext
-}
 
 /**
  * GET /api/business/staff — the owner's team roster (M1-2 item 4:
@@ -64,6 +33,25 @@ export async function GET() {
     : { data: [] }
   const profileByUserId = new Map((profiles ?? []).map((p) => [p.user_id as string, p]))
 
+  // P0 admin/client management Part C: "invited vs active" — the
+  // latest business_invites row per member tells the roster UI
+  // whether someone has actually completed accept-invite yet.
+  // business_users already has them (invite.ts links it eagerly), so
+  // this is an overlay on the same roster, not a separate list.
+  const { data: invites } = userIds.length
+    ? await db
+        .from('business_invites')
+        .select('invited_user_id, status, created_at')
+        .eq('business_id', caller.businessId)
+        .in('invited_user_id', userIds)
+        .order('created_at', { ascending: false })
+    : { data: [] }
+  const inviteStatusByUserId = new Map<string, string>()
+  for (const inv of invites ?? []) {
+    const uid = inv.invited_user_id as string
+    if (!inviteStatusByUserId.has(uid)) inviteStatusByUserId.set(uid, inv.status as string)
+  }
+
   const planContext = await loadPlanContext(db, caller.businessId)
   const staffCount = (roster ?? []).filter((r) => r.role === 'staff').length
 
@@ -74,6 +62,7 @@ export async function GET() {
       created_at: r.created_at,
       full_name: profileByUserId.get(r.user_id as string)?.full_name ?? null,
       email: profileByUserId.get(r.user_id as string)?.email ?? null,
+      invite_status: inviteStatusByUserId.get(r.user_id as string) ?? null,
     })),
     plan: planContext.plan,
     staff_limit: maxStaff(planContext),
@@ -114,6 +103,27 @@ export async function POST(request: NextRequest) {
       { error: `Your ${planContext.plan} plan allows ${maxStaff(planContext)} staff login(s). Upgrade to invite more.` },
       { status: 403 },
     )
+  }
+
+  // P0 admin/client management Part C: one person, one business — a
+  // profiles row is keyed by email (upserted in invite.ts), so this
+  // catches a re-invite attempt for someone already seated elsewhere
+  // without the expensive listUsers() scan invite.ts falls back to.
+  const { data: existingProfile } = await db
+    .from('profiles')
+    .select('user_id')
+    .eq('email', parsed.data.email)
+    .maybeSingle()
+  if (existingProfile) {
+    const { data: elsewhere } = await db
+      .from('business_users')
+      .select('business_id')
+      .eq('user_id', existingProfile.user_id as string)
+      .neq('business_id', caller.businessId)
+      .maybeSingle()
+    if (elsewhere) {
+      return NextResponse.json({ error: 'This email is already part of another business.' }, { status: 409 })
+    }
   }
 
   const result = await inviteBusinessMember({

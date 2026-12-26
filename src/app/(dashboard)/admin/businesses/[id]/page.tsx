@@ -30,6 +30,7 @@ interface Member {
   full_name: string | null;
   email: string | null;
   created_at: string;
+  invite_status: 'pending' | 'accepted' | null;
 }
 
 interface ChecklistItem {
@@ -461,9 +462,14 @@ export default function AdminBusinessDetailPage() {
                     <p className="text-white">{m.full_name ?? m.email}</p>
                     <p className="text-xs text-slate-500">{m.email}</p>
                   </div>
-                  <Badge variant="outline" className="border-slate-700 capitalize text-slate-300">
-                    {m.role}
-                  </Badge>
+                  <div className="flex items-center gap-2">
+                    {m.invite_status === 'pending' && (
+                      <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">Invited</Badge>
+                    )}
+                    <Badge variant="outline" className="border-slate-700 capitalize text-slate-300">
+                      {m.role}
+                    </Badge>
+                  </div>
                 </li>
               ))}
             </ul>

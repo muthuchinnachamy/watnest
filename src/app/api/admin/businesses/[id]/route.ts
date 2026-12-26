@@ -49,12 +49,31 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     ? await db.from('profiles').select('user_id, full_name, email').in('user_id', userIds)
     : { data: [] }
   const profileByUserId = new Map((profiles ?? []).map((p) => [p.user_id as string, p]))
+
+  // P0 admin/client management Part C: same invited-vs-active overlay
+  // the owner's Team panel uses (src/app/api/business/staff/route.ts) —
+  // read-only here, no admin-side remove/role-change yet.
+  const { data: invites } = userIds.length
+    ? await db
+        .from('business_invites')
+        .select('invited_user_id, status, created_at')
+        .eq('business_id', businessId)
+        .in('invited_user_id', userIds)
+        .order('created_at', { ascending: false })
+    : { data: [] }
+  const inviteStatusByUserId = new Map<string, string>()
+  for (const inv of invites ?? []) {
+    const uid = inv.invited_user_id as string
+    if (!inviteStatusByUserId.has(uid)) inviteStatusByUserId.set(uid, inv.status as string)
+  }
+
   const members = (roster ?? []).map((r) => ({
     user_id: r.user_id,
     role: r.role,
     created_at: r.created_at,
     full_name: profileByUserId.get(r.user_id as string)?.full_name ?? null,
     email: profileByUserId.get(r.user_id as string)?.email ?? null,
+    invite_status: inviteStatusByUserId.get(r.user_id as string) ?? null,
   }))
 
   const { data: account } = await db

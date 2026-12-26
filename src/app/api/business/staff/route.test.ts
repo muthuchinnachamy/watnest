@@ -9,6 +9,11 @@ const state = vi.hoisted(() => ({
     trial_ends_at: string | null
   },
   staffCount: 0,
+  roster: [] as Array<{ user_id: string; role: string; created_at: string }>,
+  profiles: [] as Array<{ user_id: string; full_name: string; email: string }>,
+  invites: [] as Array<{ invited_user_id: string; status: string; created_at: string }>,
+  existingProfile: null as { user_id: string } | null,
+  elsewhereBusinessId: null as string | null,
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -36,6 +41,23 @@ vi.mock('@/lib/business/invite', () => ({
   inviteBusinessMember: vi.fn(async () => ({ user_id: 'new-staff-1', invited: true })),
 }));
 
+/** Thenable + chainable — supports both the GET roster's single
+ *  `.eq()` (awaited directly) and POST's seat-count `.eq().eq()`
+ *  (count query) against the same `business_users` table. */
+function businessUsersEqChain() {
+  return {
+    eq: async () => ({ count: state.staffCount, error: null }),
+    neq: () => ({
+      maybeSingle: async () => ({
+        data: state.elsewhereBusinessId ? { business_id: state.elsewhereBusinessId } : null,
+        error: null,
+      }),
+    }),
+    then: (resolve: (v: { data: typeof state.roster; error: null }) => void) =>
+      resolve({ data: state.roster, error: null }),
+  };
+}
+
 vi.mock('@/lib/admin/admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
@@ -45,7 +67,24 @@ vi.mock('@/lib/admin/admin-client', () => ({
       if (table === 'business_users') {
         return {
           select: () => ({
-            eq: () => ({ eq: async () => ({ count: state.staffCount, error: null }) }),
+            eq: () => businessUsersEqChain(),
+          }),
+        }
+      }
+      if (table === 'profiles') {
+        return {
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: state.existingProfile, error: null }) }),
+            in: async () => ({ data: state.profiles, error: null }),
+          }),
+        }
+      }
+      if (table === 'business_invites') {
+        return {
+          select: () => ({
+            eq: () => ({
+              in: () => ({ order: async () => ({ data: state.invites, error: null }) }),
+            }),
           }),
         }
       }
@@ -60,6 +99,11 @@ describe('POST /api/business/staff', () => {
     state.membership = null;
     state.business = { plan: 'starter', status: 'active', trial_ends_at: null };
     state.staffCount = 0;
+    state.roster = [];
+    state.profiles = [];
+    state.invites = [];
+    state.existingProfile = null;
+    state.elsewhereBusinessId = null;
   });
 
   it('403s an unauthenticated request', async () => {
@@ -131,5 +175,71 @@ describe('POST /api/business/staff', () => {
       nextUrl: new URL('http://x'),
     } as never);
     expect(res.status).toBe(201);
+  });
+
+  it('409s inviting an email already seated at another business (P0 Part C)', async () => {
+    state.user = { id: 'owner-1' };
+    state.membership = { business_id: 'biz-1', role: 'owner' };
+    state.existingProfile = { user_id: 'user-5' };
+    state.elsewhereBusinessId = 'biz-2';
+    const { POST } = await import('./route');
+    const res = await POST({
+      json: async () => ({ email: 'taken@example.com', fullName: 'A' }),
+      nextUrl: new URL('http://x'),
+    } as never);
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/already part of another business/i);
+  });
+
+  it('allows inviting an email that belongs to no other business', async () => {
+    state.user = { id: 'owner-1' };
+    state.membership = { business_id: 'biz-1', role: 'owner' };
+    state.existingProfile = { user_id: 'user-5' };
+    state.elsewhereBusinessId = null;
+    const { POST } = await import('./route');
+    const res = await POST({
+      json: async () => ({ email: 'a@b.com', fullName: 'A' }),
+      nextUrl: new URL('http://x'),
+    } as never);
+    expect(res.status).toBe(201);
+  });
+});
+
+describe('GET /api/business/staff', () => {
+  beforeEach(() => {
+    state.user = null;
+    state.membership = null;
+    state.business = { plan: 'starter', status: 'active', trial_ends_at: null };
+    state.staffCount = 0;
+    state.roster = [];
+    state.profiles = [];
+    state.invites = [];
+    state.existingProfile = null;
+    state.elsewhereBusinessId = null;
+  });
+
+  it('403s a non-owner', async () => {
+    state.user = { id: 'staff-1' };
+    state.membership = null;
+    const { GET } = await import('./route');
+    const res = await GET();
+    expect(res.status).toBe(403);
+  });
+
+  it('surfaces invite_status per member — pending vs accepted (P0 Part C)', async () => {
+    state.user = { id: 'owner-1' };
+    state.membership = { business_id: 'biz-1', role: 'owner' };
+    state.roster = [
+      { user_id: 'owner-1', role: 'owner', created_at: '2026-01-01' },
+      { user_id: 'staff-1', role: 'staff', created_at: '2026-01-02' },
+    ];
+    state.invites = [{ invited_user_id: 'staff-1', status: 'pending', created_at: '2026-01-02' }];
+    const { GET } = await import('./route');
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.members.find((m: { user_id: string }) => m.user_id === 'owner-1').invite_status).toBeNull();
+    expect(body.members.find((m: { user_id: string }) => m.user_id === 'staff-1').invite_status).toBe('pending');
   });
 });
