@@ -5,6 +5,9 @@ const state = vi.hoisted(() => ({
   membership: null as { business_id: string; role: string } | null,
   consentSettingsRow: null as Record<string, unknown> | null,
   upsertError: null as { code?: string; message: string } | null,
+  // P0 Part D: canUseOffers gate — defaults to 'business' so every
+  // existing test (none of which care about the plan) is unaffected.
+  businessPlan: 'business' as string,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -26,10 +29,24 @@ vi.mock('@/lib/supabase/server', () => ({
 
 vi.mock('@/lib/admin/admin-client', () => ({
   supabaseAdmin: () => ({
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: state.consentSettingsRow, error: null }) }) }),
-      upsert: async () => ({ error: state.upsertError }),
-    }),
+    from: (table: string) => {
+      if (table === 'businesses') {
+        return {
+          select: () => ({
+            eq: () => ({
+              single: async () => ({
+                data: { plan: state.businessPlan, status: 'active', trial_ends_at: null },
+                error: null,
+              }),
+            }),
+          }),
+        }
+      }
+      return {
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: state.consentSettingsRow, error: null }) }) }),
+        upsert: async () => ({ error: state.upsertError }),
+      }
+    },
   }),
 }))
 
@@ -83,6 +100,7 @@ describe('POST /api/business/offers', () => {
     state.user = null
     state.membership = null
     state.upsertError = null
+    state.businessPlan = 'business'
   })
 
   it('403s a staff caller', async () => {
@@ -116,5 +134,16 @@ describe('POST /api/business/offers', () => {
     const { POST } = await import('./route')
     const res = await POST(makeRequest('POST', VALID_BODY))
     expect(res.status).toBe(409)
+  })
+
+  it('403s an owner on a plan below business (P0 Part D)', async () => {
+    state.user = { id: 'owner-1', email: 'owner@shop.test' }
+    state.membership = { business_id: 'biz-1', role: 'owner' }
+    state.businessPlan = 'smart'
+    const { POST } = await import('./route')
+    const res = await POST(makeRequest('POST', VALID_BODY))
+    expect(res.status).toBe(403)
+    const body = await res.json()
+    expect(body.error).toMatch(/upgrade/i)
   })
 })

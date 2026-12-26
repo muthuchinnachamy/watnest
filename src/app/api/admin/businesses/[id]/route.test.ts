@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   user: null as { id: string; email: string } | null,
-  currentPlan: 'starter' as string | null,
+  currentPlan: 'smart' as string | null,
   currentStatus: 'active' as string | null,
   updateCalls: [] as Array<Record<string, unknown>>,
   insertCalls: [] as Array<Record<string, unknown>>,
@@ -65,7 +65,7 @@ describe('PATCH /api/admin/businesses/[id]', () => {
 
   beforeEach(() => {
     process.env.PLATFORM_ADMIN_EMAILS = 'admin@watnest.tech';
-    state.currentPlan = 'starter';
+    state.currentPlan = 'smart';
     state.currentStatus = 'active';
     state.updateCalls = [];
     state.insertCalls = [];
@@ -100,13 +100,13 @@ describe('PATCH /api/admin/businesses/[id]', () => {
 
   it('upgrades the plan and logs admin_updated_plan with from/to metadata', async () => {
     state.user = { id: 'admin-1', email: 'admin@watnest.tech' };
-    state.currentPlan = 'starter';
+    state.currentPlan = 'smart';
     const { PATCH } = await import('./route');
     const res = await PATCH(patchRequest({ plan: 'pro' }), { params: Promise.resolve({ id: 'biz-1' }) });
     expect(res.status).toBe(200);
     expect(state.updateCalls).toEqual([{ plan: 'pro' }]);
     expect(state.insertCalls).toEqual([
-      { admin_user_id: 'admin-1', admin_email: 'admin@watnest.tech', action: 'admin_updated_plan', target_business_id: 'biz-1', metadata: { from: 'starter', to: 'pro' } },
+      { admin_user_id: 'admin-1', admin_email: 'admin@watnest.tech', action: 'admin_updated_plan', target_business_id: 'biz-1', metadata: { from: 'smart', to: 'pro' } },
     ]);
   });
 

@@ -227,18 +227,29 @@ describe('runReportsCron', () => {
   })
 
   it('does nothing on a day that is neither the 1st of the month nor a Monday (IST)', async () => {
-    const db = makeFakeDb(baseTables({ businesses: [{ id: BIZ, plan: 'starter', status: 'active', trial_ends_at: null }] }))
+    const db = makeFakeDb(baseTables({ businesses: [{ id: BIZ, plan: 'smart', status: 'active', trial_ends_at: null }] }))
     // 2026-06-16 is a Tuesday — not the 1st, not a Monday.
     const result = await runReportsCron(db, new Date('2026-06-16T00:00:00Z'))
     expect(result).toEqual({ ran: false })
   })
 
-  it('runs the monthly job on the 1st (IST) for a starter business, skipping weekly (needs growth+)', async () => {
-    const db = makeFakeDb(baseTables({ businesses: [{ id: BIZ, plan: 'starter', status: 'active', trial_ends_at: null }] }))
+  it('runs the monthly job on the 1st (IST) for a broadcast business, skipping weekly (needs smart+)', async () => {
+    const db = makeFakeDb(
+      baseTables({
+        businesses: [
+          { id: BIZ, name: 'Sri X Textiles', owner_phone: '+919876543210', plan: 'broadcast', status: 'active', trial_ends_at: null },
+        ],
+      }),
+    )
     // 2026-07-01 00:00 UTC is already the 1st in IST (+5:30).
     const result = await runReportsCron(db, new Date('2026-07-01T00:00:00Z'))
     expect(result.ran).toBe(true)
     expect(result).toHaveProperty('monthly')
+    // baseTables() has no broadcast/contact activity, so the one
+    // eligible business is processed (not skipped by the feature
+    // gate) but skips for "no_activity" — the point here is it was
+    // considered at all, distinguishing this from the weekly gate.
+    expect((result as { monthly: { skipped: number } }).monthly.skipped).toBe(1)
     expect(result).not.toHaveProperty('weekly')
   })
 

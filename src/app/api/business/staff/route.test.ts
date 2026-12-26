@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   user: null as { id: string } | null,
   membership: null as { business_id: string; role: string } | null,
-  business: { plan: 'starter', status: 'active', trial_ends_at: null } as {
+  business: { plan: 'smart', status: 'active', trial_ends_at: null } as {
     plan: string
     status: string
     trial_ends_at: string | null
@@ -97,7 +97,7 @@ describe('POST /api/business/staff', () => {
   beforeEach(() => {
     state.user = null;
     state.membership = null;
-    state.business = { plan: 'starter', status: 'active', trial_ends_at: null };
+    state.business = { plan: 'smart', status: 'active', trial_ends_at: null };
     state.staffCount = 0;
     state.roster = [];
     state.profiles = [];
@@ -137,8 +137,8 @@ describe('POST /api/business/staff', () => {
   it('403s once the plan staff-seat limit is reached (M1-5)', async () => {
     state.user = { id: 'owner-1' };
     state.membership = { business_id: 'biz-1', role: 'owner' };
-    state.business = { plan: 'starter', status: 'active', trial_ends_at: null };
-    state.staffCount = 1; // starter allows owner + 1 staff — already at the cap
+    state.business = { plan: 'smart', status: 'active', trial_ends_at: null };
+    state.staffCount = 1; // smart allows owner + 1 staff — already at the cap
     const { POST } = await import('./route');
     const res = await POST(
       new Request('http://x', { method: 'POST', body: JSON.stringify({ email: 'a@b.com', fullName: 'A' }) }) as never,
@@ -164,10 +164,10 @@ describe('POST /api/business/staff', () => {
   it('allows the invite to proceed under the seat limit during an active trial', async () => {
     state.user = { id: 'owner-1' };
     state.membership = { business_id: 'biz-1', role: 'owner' };
-    // Starter plan, but trialing — M1-5's "every growth feature enabled
-    // during trial" bumps the seat limit from 1 to 2, so a 2nd staff
-    // invite (which a non-trialing starter plan would reject) succeeds.
-    state.business = { plan: 'starter', status: 'trial', trial_ends_at: null };
+    // Smart plan, but trialing — Part D's trial bump to 'business' tier
+    // raises the seat limit from 1 to 4, so a 2nd staff invite (which a
+    // non-trialing smart plan would reject) succeeds.
+    state.business = { plan: 'smart', status: 'trial', trial_ends_at: null };
     state.staffCount = 1;
     const { POST } = await import('./route');
     const res = await POST({
@@ -210,7 +210,7 @@ describe('GET /api/business/staff', () => {
   beforeEach(() => {
     state.user = null;
     state.membership = null;
-    state.business = { plan: 'starter', status: 'active', trial_ends_at: null };
+    state.business = { plan: 'smart', status: 'active', trial_ends_at: null };
     state.staffCount = 0;
     state.roster = [];
     state.profiles = [];

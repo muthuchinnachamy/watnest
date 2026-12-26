@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift } from 'lucide-react';
+import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift, CreditCard } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
@@ -13,6 +13,7 @@ import { AppearancePanel } from '@/components/settings/appearance-panel';
 import { ConsentSettingsPanel } from '@/components/settings/consent-settings-panel';
 import { QrOptInPanel } from '@/components/settings/qr-optin-panel';
 import { TeamPanel } from '@/components/settings/team-panel';
+import { PlanPanel } from '@/components/settings/plan-panel';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
 import { useBusinessRole } from '@/hooks/use-business-role';
@@ -30,6 +31,7 @@ const TAB_VALUES = [
   'offers',
   'appearance',
   'team',
+  'plan',
 ] as const;
 type TabValue = (typeof TAB_VALUES)[number];
 
@@ -166,6 +168,13 @@ export default function SettingsPage() {
             <Users className="size-4" />
             Team
           </TabsTrigger>
+          <TabsTrigger
+            value="plan"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <CreditCard className="size-4" />
+            Plan
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="profile" className="space-y-6">
@@ -231,6 +240,10 @@ export default function SettingsPage() {
 
         <TabsContent value="team">
           <TeamPanel />
+        </TabsContent>
+
+        <TabsContent value="plan">
+          <PlanPanel />
         </TabsContent>
       </Tabs>
     </div>

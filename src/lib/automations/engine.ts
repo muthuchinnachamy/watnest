@@ -17,6 +17,7 @@ import type {
 import { supabaseAdmin } from './admin-client'
 import { engineSendText, engineSendTemplate } from './meta-send'
 import { assertBusinessActive } from '@/lib/business/access'
+import { canUseAutoReply, type BusinessPlanContext } from '@/lib/plans/features'
 
 // ------------------------------------------------------------
 // Public API
@@ -161,6 +162,20 @@ export async function resumePendingExecution(pending: {
   // suspended/archived after the wait step was scheduled must not get
   // a resumed send today.
   if (!(await assertBusinessActive(db, (automation as Automation).business_id))) {
+    await markPending(pending.id, 'failed')
+    return
+  }
+
+  // P0 Part D: same reasoning as the suspension check above, but for
+  // a plan downgrade below smart+ (auto-reply/flows) instead of a
+  // status change — a wait step scheduled while on smart+ must not
+  // resume once the business has dropped to broadcast.
+  const { data: planRow } = await db
+    .from('businesses')
+    .select('plan, status, trial_ends_at')
+    .eq('id', (automation as Automation).business_id)
+    .maybeSingle()
+  if (!planRow || !canUseAutoReply(planRow as BusinessPlanContext)) {
     await markPending(pending.id, 'failed')
     return
   }

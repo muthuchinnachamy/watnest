@@ -4,6 +4,8 @@ import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { requireBusinessAccess } from '@/lib/business/access'
 import { loadOffersSettings, saveOffersSettings, validateOffersInput, OffersValidationError, QrTagTakenError } from '@/lib/business/offers'
+import { loadPlanContext } from '@/lib/business/staff-access'
+import { canUseOffers } from '@/lib/plans/features'
 
 const offersSchema = z.object({
   businessId: z.string().uuid().optional(),
@@ -57,6 +59,22 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
+  const db = supabaseAdmin()
+
+  // P0 admin/client management Part D: offers/coupons are a business+
+  // feature. A platform admin configuring this on a client's behalf
+  // (the admin business detail page's OffersPanel hits this same
+  // route) is never blocked by the client's own plan.
+  if (!caller.isPlatformAdmin) {
+    const planContext = await loadPlanContext(db, caller.businessId)
+    if (!canUseOffers(planContext)) {
+      return NextResponse.json(
+        { error: `Offers/coupons need the business plan or higher. Upgrade from ${planContext.plan} to enable this.` },
+        { status: 403 },
+      )
+    }
+  }
+
   let settings
   try {
     settings = validateOffersInput(parsed.data)
@@ -67,7 +85,6 @@ export async function POST(request: NextRequest) {
     throw err
   }
 
-  const db = supabaseAdmin()
   try {
     await saveOffersSettings(db, caller.userId, caller.businessId, settings)
   } catch (err) {

@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { assertBusinessActive } from '@/lib/business/access'
+import { canUseAutoReply, type BusinessPlanContext } from '@/lib/plans/features'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { parseMetaStatusError } from '@/lib/whatsapp/meta-error-hints'
 import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
@@ -1268,62 +1269,77 @@ async function processMessage(
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
   // ============================================================
-  const flowResult = await dispatchInboundToFlows({
-    userId,
-    contactId: contactRecord.id,
-    conversationId: conversation.id,
-    message:
-      interactiveReplyId
-        ? {
-            kind: 'interactive_reply',
-            reply_id: interactiveReplyId,
-            reply_title: contentText ?? '',
-            meta_message_id: message.id,
-          }
-        : {
-            kind: 'text',
-            text: contentText ?? message.text?.body ?? '',
-            meta_message_id: message.id,
-          },
-    isFirstInboundMessage,
-  })
-  const flowConsumed = flowResult.consumed
+  // P0 admin/client management Part D: auto-reply/flow runtime is a
+  // smart+ feature (the broadcast plan is manual-reply only, per the
+  // pricing table). STOP/START and everything above this point
+  // (greeting, catalog, QR/keyword opt-in, demo prospect flow) are
+  // untouched — only the two genuinely tenant-configurable auto-reply
+  // mechanisms, flows and automations, are gated here.
+  const { data: planRow } = await supabaseAdmin()
+    .from('businesses')
+    .select('plan, status, trial_ends_at')
+    .eq('id', config.business_id)
+    .maybeSingle()
+  const autoReplyAllowed = planRow ? canUseAutoReply(planRow as BusinessPlanContext) : false
 
-  // Fire any automations that react to this webhook event. All dispatches
-  // run here (not earlier) so the contact, conversation, and inbound
-  // message all exist before any step — including send_message — runs.
-  // Fire-and-forget: a slow or failing automation must not block the
-  // webhook's 200 OK response to Meta.
-  const inboundText = contentText ?? message.text?.body ?? ''
-  const automationTriggers: (
-    | 'new_contact_created'
-    | 'first_inbound_message'
-    | 'new_message_received'
-    | 'keyword_match'
-  )[] = []
-  // Content-level triggers are suppressed when a flow consumed the
-  // message — see the comment block above.
-  if (!flowConsumed) {
-    automationTriggers.push('new_message_received', 'keyword_match')
-  }
-  // new_contact_created fires only when the webhook just auto-created the
-  // contact row. first_inbound_message fires whenever this is the contact's
-  // first-ever customer-sent message — a superset that also catches
-  // manually-imported contacts sending for the first time. We dispatch both
-  // so users can pick whichever semantic they want; an automation that
-  // listens to only one trigger runs only when that trigger matches.
-  if (contactOutcome.wasCreated) automationTriggers.unshift('new_contact_created')
-  if (isFirstInboundMessage) automationTriggers.unshift('first_inbound_message')
-  for (const triggerType of automationTriggers) {
-    runAutomationsForTrigger({
+  if (autoReplyAllowed) {
+    const flowResult = await dispatchInboundToFlows({
       userId,
-      triggerType,
       contactId: contactRecord.id,
-      context: {
-        message_text: inboundText,
-        conversation_id: conversation.id,
-      },
-    }).catch((err) => console.error('[automations] dispatch failed:', err))
+      conversationId: conversation.id,
+      message:
+        interactiveReplyId
+          ? {
+              kind: 'interactive_reply',
+              reply_id: interactiveReplyId,
+              reply_title: contentText ?? '',
+              meta_message_id: message.id,
+            }
+          : {
+              kind: 'text',
+              text: contentText ?? message.text?.body ?? '',
+              meta_message_id: message.id,
+            },
+      isFirstInboundMessage,
+    })
+    const flowConsumed = flowResult.consumed
+
+    // Fire any automations that react to this webhook event. All dispatches
+    // run here (not earlier) so the contact, conversation, and inbound
+    // message all exist before any step — including send_message — runs.
+    // Fire-and-forget: a slow or failing automation must not block the
+    // webhook's 200 OK response to Meta.
+    const inboundText = contentText ?? message.text?.body ?? ''
+    const automationTriggers: (
+      | 'new_contact_created'
+      | 'first_inbound_message'
+      | 'new_message_received'
+      | 'keyword_match'
+    )[] = []
+    // Content-level triggers are suppressed when a flow consumed the
+    // message — see the comment block above.
+    if (!flowConsumed) {
+      automationTriggers.push('new_message_received', 'keyword_match')
+    }
+    // new_contact_created fires only when the webhook just auto-created the
+    // contact row. first_inbound_message fires whenever this is the contact's
+    // first-ever customer-sent message — a superset that also catches
+    // manually-imported contacts sending for the first time. We dispatch both
+    // so users can pick whichever semantic they want; an automation that
+    // listens to only one trigger runs only when that trigger matches.
+    if (contactOutcome.wasCreated) automationTriggers.unshift('new_contact_created')
+    if (isFirstInboundMessage) automationTriggers.unshift('first_inbound_message')
+    for (const triggerType of automationTriggers) {
+      runAutomationsForTrigger({
+        userId,
+        triggerType,
+        contactId: contactRecord.id,
+        context: {
+          message_text: inboundText,
+          conversation_id: conversation.id,
+        },
+      }).catch((err) => console.error('[automations] dispatch failed:', err))
+    }
   }
 }
 

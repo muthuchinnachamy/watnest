@@ -45,6 +45,11 @@ const state = vi.hoisted(() => ({
   // every existing test is unaffected; set to 'suspended'/'archived'
   // in a dedicated test to prove outbound replies are cut off.
   businessStatus: "active" as string,
+  // P0 Part D — canUseAutoReply's gate. Defaults to 'business' (well
+  // above the smart+ requirement) so every existing test keeps
+  // dispatching flows/automations as before; a dedicated test drops
+  // this to 'broadcast' to prove auto-reply is cut off for that plan.
+  businessPlan: "business" as string,
   secondBusiness: {
     phoneNumberId: "pnid-2",
     businessId: "business-2",
@@ -321,10 +326,14 @@ vi.mock("@supabase/supabase-js", () => ({
             upsert: () => obj,
             then: (resolve, reject) => {
               const name = filterId === state.secondBusiness.businessId ? state.secondBusiness.name : "Test Shop";
-              // status: defaults to 'active' so every existing test
-              // (none of which care about suspension) is unaffected;
-              // the suspended/archived gate tests below flip this.
-              return Promise.resolve({ data: { name, status: state.businessStatus }, error: null }).then(
+              // status/plan: default to values that pass both the
+              // Part B (assertBusinessActive) and Part D
+              // (canUseAutoReply) gates so every existing test is
+              // unaffected; dedicated tests flip these.
+              return Promise.resolve({
+                data: { name, status: state.businessStatus, plan: state.businessPlan, trial_ends_at: null },
+                error: null,
+              }).then(
                 resolve,
                 reject,
               );
@@ -1462,6 +1471,30 @@ describe("processWebhook — built-in STOP/START keyword handling", () => {
       expect(engineSendTextMock).toHaveBeenCalledTimes(1);
     } finally {
       state.businessStatus = "active";
+    }
+  });
+
+  it("a broadcast-plan business's inbound message never reaches flows/automations (P0 Part D)", async () => {
+    state.businessPlan = "broadcast";
+    try {
+      await processWebhook(makeWebhookPayload("wamid.BROADCAST_PLAN_1", "what are your store hours"));
+
+      expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+      expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
+    } finally {
+      state.businessPlan = "business";
+    }
+  });
+
+  it("STOP still works for a broadcast-plan business (P0 Part D — opt-out is never gated)", async () => {
+    state.businessPlan = "broadcast";
+    try {
+      await processWebhook(makeWebhookPayload("wamid.BROADCAST_PLAN_STOP_1", "STOP"));
+
+      expect(state.contact.opt_in_status).toBe("no");
+      expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+    } finally {
+      state.businessPlan = "business";
     }
   });
 });

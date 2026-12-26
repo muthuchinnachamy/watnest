@@ -15,7 +15,7 @@ const createBusinessSchema = z.object({
   ownerName: z.string().trim().min(1).max(200),
   ownerPhone: z.string().trim().min(1).max(32),
   ownerEmail: z.string().trim().toLowerCase().email(),
-  plan: z.enum(PLANS).default('starter'),
+  plan: z.enum(PLANS).default('business'),
 })
 
 /** Resolves the caller's email and 403s if they're not a platform admin. Returns null (after responding) when denied. */

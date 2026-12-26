@@ -85,7 +85,7 @@ export default function AdminBusinessDetailPage() {
   const [syncing, setSyncing] = useState(false);
   const [ownerPhoneInput, setOwnerPhoneInput] = useState('');
   const [savingPhone, setSavingPhone] = useState(false);
-  const [planInput, setPlanInput] = useState<Plan>('starter');
+  const [planInput, setPlanInput] = useState<Plan>('business');
   const [savingPlan, setSavingPlan] = useState(false);
   const [sendingSummary, setSendingSummary] = useState<'monthly' | 'weekly' | null>(null);
   const [notesInput, setNotesInput] = useState('');
@@ -378,7 +378,7 @@ export default function AdminBusinessDetailPage() {
             immediately — no redeploy needed.
           </p>
           <div className="mt-3 flex max-w-sm items-center gap-2">
-            <Select value={planInput} onValueChange={(val) => setPlanInput((val as Plan) ?? 'starter')}>
+            <Select value={planInput} onValueChange={(val) => setPlanInput((val as Plan) ?? 'business')}>
               <SelectTrigger className="w-full border-slate-700 bg-slate-950 text-white">
                 <SelectValue />
               </SelectTrigger>

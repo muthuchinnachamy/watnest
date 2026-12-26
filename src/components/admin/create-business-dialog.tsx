@@ -22,9 +22,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { PLANS } from '@/lib/plans/features';
 
 const BUSINESS_TYPES = ['dress', 'grocery', 'restaurant', 'builder', 'other'] as const;
-const PLANS = ['starter', 'growth', 'pro'] as const;
 
 export interface CreateBusinessInitialValues {
   name?: string;
@@ -61,7 +61,7 @@ export function CreateBusinessDialog({
   const [ownerName, setOwnerName] = useState(initialValues?.ownerName ?? '');
   const [ownerPhone, setOwnerPhone] = useState(initialValues?.ownerPhone ?? '');
   const [ownerEmail, setOwnerEmail] = useState(initialValues?.ownerEmail ?? '');
-  const [plan, setPlan] = useState<string>(initialValues?.plan ?? 'starter');
+  const [plan, setPlan] = useState<string>(initialValues?.plan ?? 'business');
   const [logo, setLogo] = useState<File | null>(null);
 
   function reset() {
@@ -71,7 +71,7 @@ export function CreateBusinessDialog({
     setOwnerName(initialValues?.ownerName ?? '');
     setOwnerPhone(initialValues?.ownerPhone ?? '');
     setOwnerEmail(initialValues?.ownerEmail ?? '');
-    setPlan(initialValues?.plan ?? 'starter');
+    setPlan(initialValues?.plan ?? 'business');
     setLogo(null);
   }
 
@@ -163,7 +163,7 @@ export function CreateBusinessDialog({
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>Plan</Label>
-              <Select value={plan} onValueChange={(v) => setPlan(v ?? 'starter')}>
+              <Select value={plan} onValueChange={(v) => setPlan(v ?? 'business')}>
                 <SelectTrigger className="w-full bg-slate-800 border-slate-700 text-white">
                   <SelectValue />
                 </SelectTrigger>
