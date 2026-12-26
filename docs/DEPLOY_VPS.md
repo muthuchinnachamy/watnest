@@ -281,16 +281,8 @@ No database rollback for a code-only revert — only touch migrations
 by hand (SQL Editor) if a specific migration is itself the problem,
 same convention as `docs/DEPLOY.md`'s Rollback section.
 
-**Weekly database backup** (defense-in-depth alongside whatever
-Supabase's own plan-level backups already provide) — add to the
-`watnest` user's crontab (`crontab -e`):
-```cron
-0 3 * * 0 PGPASSWORD='<db password from bootstrap.md step 1>' pg_dump -h db.<project-ref>.supabase.co -p 5432 -U postgres -d postgres -Fc -f ~/backups/wacrm-$(date +\%Y\%m\%d).dump && find ~/backups -name 'wacrm-*.dump' -mtime +14 -delete
-```
-(create `~/backups` first: `mkdir -p ~/backups`). Never put the DB
-password directly in a file other than root-only-readable crontab
-(`crontab -l` is only readable by that user); for anything stricter,
-source it from a `chmod 600` file instead of inlining it.
+**Backups**: see `docs/OPS_SETUP.md` §4 (daily pg_dump, 14-day
+retention, restore test).
 
 **Log rotation**: nginx's own logs are already rotated by the OS
 package (`/etc/logrotate.d/nginx`, installed automatically with
