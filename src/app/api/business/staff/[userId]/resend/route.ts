@@ -36,9 +36,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json({ error: 'No pending invite found for this member' }, { status: 404 })
   }
 
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || request.nextUrl.origin
   const { error } = await db.auth.admin.inviteUserByEmail(invite.email as string, {
     data: { full_name: invite.full_name },
-    redirectTo: `${request.nextUrl.origin}/accept-invite`,
+    redirectTo: `${siteUrl}/auth/confirm?next=/accept-invite`,
   })
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })

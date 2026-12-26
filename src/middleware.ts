@@ -47,7 +47,13 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  // Protected pages - redirect to login if not authenticated
+  // Protected pages - redirect to login if not authenticated.
+  // Deliberately excludes /auth/callback, /auth/confirm, /accept-invite
+  // and /reset-password: each of those is visited with no session yet
+  // by design (that's the point of a token_hash/code email link), and
+  // getUser() above correctly returns null for them — adding any of
+  // these prefixes here would bounce the link straight to /login
+  // before the route handler/page ever gets to establish a session.
   const protectedPaths = ['/dashboard', '/inbox', '/contacts', '/pipelines', '/broadcasts', '/automations', '/settings', '/admin']
   if (!user && protectedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
     const url = request.nextUrl.clone()

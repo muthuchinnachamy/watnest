@@ -24,9 +24,18 @@ export async function inviteBusinessMember(args: {
 }): Promise<{ user_id: string; invited: boolean } | { error: string }> {
   const { db, businessId, email, fullName, role, invitedBy, redirectOrigin } = args
 
+  // Prefer the configured site URL over the request's own origin —
+  // behind a proxy that doesn't forward Host/X-Forwarded-* correctly,
+  // request.nextUrl.origin can resolve to the app's internal bind
+  // address instead of the public domain, silently breaking this link.
+  // (The actual invite-email link is now built from token_hash by
+  // supabase/email-templates/invite.html, not from this redirectTo —
+  // but Supabase still validates it against the project's Redirect
+  // URLs allow-list, so it still needs to be a real, public URL.)
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || redirectOrigin
   const invite = await db.auth.admin.inviteUserByEmail(email, {
     data: { full_name: fullName },
-    redirectTo: `${redirectOrigin}/accept-invite`,
+    redirectTo: `${siteUrl}/auth/confirm?next=/accept-invite`,
   })
 
   let userId: string

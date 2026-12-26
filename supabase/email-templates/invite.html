@@ -5,8 +5,20 @@
   HTML document with <html>/<head> — keep those tags out if it
   complains about them).
   Subject line to set alongside it: You're invited to Watnest
-  Variables used: {{ .ConfirmationURL }} — do not rename or remove it,
-  Supabase substitutes the real invite-accept link into it.
+
+  Uses {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }} instead
+  of {{ .ConfirmationURL }} — the latter goes through Supabase's own
+  /auth/v1/verify + redirect_to, which needs the target URL on the
+  project's Redirect URLs allow-list and, if PKCE is on, a code
+  verifier cookie that an invite recipient's browser never has (they
+  never made a request themselves). verifyOtp() at /auth/confirm needs
+  neither, and lands the recipient straight on the real set-password
+  page instead of bouncing to /login.
+
+  Requires Authentication -> URL Configuration -> Site URL to be set
+  to the real prod domain (https://watnest.homebutton.tech) — that's
+  what {{ .SiteURL }} resolves to, and this template no longer goes
+  through our app's NEXT_PUBLIC_SITE_URL at all.
 -->
 <div style="background-color:#f4f4f7;padding:32px 16px;font-family:Helvetica,Arial,sans-serif;">
   <table role="presentation" width="100%" style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;">
@@ -28,7 +40,7 @@
     </tr>
     <tr>
       <td style="padding:16px 32px 32px 32px;text-align:center;">
-        <a href="{{ .ConfirmationURL }}" style="display:inline-block;background-color:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 28px;border-radius:8px;">Accept invite &amp; set password</a>
+        <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite&next=/accept-invite" style="display:inline-block;background-color:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:12px 28px;border-radius:8px;">Accept invite &amp; set password</a>
       </td>
     </tr>
     <tr>

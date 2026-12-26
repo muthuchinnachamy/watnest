@@ -16,11 +16,12 @@ import {
 import { CheckCircle, Loader2 } from "lucide-react";
 
 /**
- * Lands here only via /auth/callback?next=/reset-password after a
- * successful code exchange (forgot-password/page.tsx's
- * resetPasswordForEmail redirectTo) — by the time this renders,
- * updateUser({ password }) has a real (recovery) session to act on,
- * set server-side via cookies by that callback.
+ * Lands here only via /auth/confirm?next=/reset-password after a
+ * successful token_hash verification (supabase/email-templates/
+ * reset-password.html's link, verified by /auth/confirm's
+ * verifyOtp) — by the time this renders, updateUser({ password }) has
+ * a real (recovery) session to act on, set server-side via cookies by
+ * that route.
  *
  * Checks for that session up front (rather than only finding out via
  * a confusing 401 after the user fills the form) so a stale/expired
