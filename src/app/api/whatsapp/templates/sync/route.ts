@@ -4,6 +4,7 @@ import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { requireBusinessAccess } from '@/lib/business/access'
 import { normalizeTemplateStatus } from '@/lib/whatsapp/template-status-webhook'
+import { reportError } from '@/lib/errors/report'
 
 /**
  * Sync message templates from Meta → local message_templates table.
@@ -76,6 +77,7 @@ function normalizeCategory(
 }
 
 export async function POST(request: NextRequest) {
+  let businessIdForErrorReport: string | null = null
   try {
     const supabase = await createClient()
 
@@ -96,6 +98,7 @@ export async function POST(request: NextRequest) {
     if (!caller) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
+    businessIdForErrorReport = caller.businessId
 
     // Phase 1 — never a direct whatsapp_config lookup here; resolve
     // through account-resolver.ts (the only place a token is read),
@@ -260,12 +263,16 @@ export async function POST(request: NextRequest) {
       truncated: pageCount >= PAGE_CAP && nextUrl !== null,
     })
   } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to sync templates'
     console.error('Error syncing WhatsApp templates:', error)
+    reportError({
+      source: 'api',
+      code: 'template_sync_failed',
+      message,
+      businessId: businessIdForErrorReport,
+    }).catch(() => {})
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error ? error.message : 'Failed to sync templates',
-      },
+      { error: message },
       { status: 500 },
     )
   }

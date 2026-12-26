@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { assertBusinessActive } from '@/lib/business/access'
 import { canUseAutoReply, type BusinessPlanContext } from '@/lib/plans/features'
+import { reportError } from '@/lib/errors/report'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { parseMetaStatusError } from '@/lib/whatsapp/meta-error-hints'
 import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
@@ -264,6 +265,12 @@ export async function POST(request: Request) {
     // loudly if a misconfiguration causes signatures to stop matching,
     // rather than silently eating events.
     console.warn('[webhook] rejected request with invalid signature')
+    reportError({
+      source: 'webhook',
+      code: 'invalid_signature',
+      message: 'Rejected a webhook request with an invalid or missing x-hub-signature-256',
+      businessId: null,
+    }).catch(() => {})
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 

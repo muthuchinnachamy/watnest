@@ -708,6 +708,11 @@ vi.mock("@supabase/supabase-js", () => ({
           };
           return obj;
         }
+        case "app_errors":
+          // P0 Part E: reportError() writes here on signature failures —
+          // fire-and-forget in the route, so a happy no-op is all these
+          // tests need from it.
+          return { insert: async () => ({ error: null }) };
         default:
           throw new Error(`unexpected table in test: ${table}`);
       }

@@ -35,6 +35,7 @@ import { OptInBreakdownCard } from '@/components/dashboard/optin-breakdown-card'
 import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { OnboardingChecklistCard } from '@/components/dashboard/onboarding-checklist-card'
+import { OwnerErrorBanner } from '@/components/dashboard/owner-error-banner'
 
 type RangeDays = 7 | 30 | 90
 
@@ -137,6 +138,7 @@ export default function DashboardPage() {
         </p>
       </div>
 
+      <OwnerErrorBanner />
       <OnboardingChecklistCard />
 
       {/* Metric cards */}

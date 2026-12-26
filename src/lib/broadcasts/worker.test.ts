@@ -3,6 +3,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { runWorkerCycle } from './worker';
 import { MetaApiError } from '@/lib/whatsapp/meta-api';
 
+const reportErrorMock = vi.fn(async (..._args: unknown[]) => {});
+vi.mock('@/lib/errors/report', () => ({ reportError: (...args: unknown[]) => reportErrorMock(...args) }));
+
 // ============================================================
 // Fake admin db — a generic in-memory query builder covering the
 // select/update/eq/in/maybeSingle/count-head shapes worker.ts issues,
@@ -162,6 +165,8 @@ function broadcastRow(overrides: Row = {}): Row {
   return {
     id: 'b-1',
     user_id: 'user-1',
+    business_id: 'biz-1',
+    name: 'Test broadcast',
     template_name: 'offer_template',
     template_language: 'en_US',
     template_variables: {},
@@ -214,6 +219,7 @@ function accountRow(overrides: Row = {}): Row {
 describe('runWorkerCycle — per-row outcomes', () => {
   beforeEach(() => {
     vi.setSystemTime(new Date(NOW));
+    reportErrorMock.mockClear();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -499,6 +505,9 @@ describe('runWorkerCycle — per-row outcomes', () => {
     await runWorkerCycle(db, { send });
 
     expect(db.__tables.broadcasts[0].status).toBe('failed');
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'worker', code: 'broadcast_failed', businessId: 'biz-1' }),
+    );
   });
 
   it('does not claim rows for a paused broadcast', async () => {

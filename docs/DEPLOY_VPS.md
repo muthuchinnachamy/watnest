@@ -33,9 +33,10 @@ repeats it.
 One VPS-specific note for bootstrap.md's cron step: skip scheduling
 `watnest-broadcast-worker` via pg_cron (that file's step 5c already
 flags it as Vercel-only) — step 6 below runs it via PM2 instead. Still
-schedule the other four jobs (`watnest-reports`, `watnest-automations`,
-`watnest-flows`, `watnest-coupon-expiry`) via pg_cron exactly as
-written there; those don't need a persistent process either way.
+schedule the other five jobs (`watnest-reports`, `watnest-automations`,
+`watnest-flows`, `watnest-coupon-expiry`, `watnest-error-cleanup`) via
+pg_cron exactly as written there; those don't need a persistent
+process either way.
 
 ## 3. VPS: OS user, Node, PM2, firewall, nginx
 
@@ -114,6 +115,15 @@ Fill in every value — same set as `docs/DEPLOY.md` step 2
 `CRON_SECRET`, `NEXT_PUBLIC_SITE_URL=https://watnest.homebutton.tech`,
 `PLATFORM_ADMIN_EMAILS`), plus `PORT=3100` to match the nginx proxy
 target and `deploy/ecosystem.config.js`.
+
+Optionally set `SENTRY_DSN` (P0 Part E) to start sending server,
+client and edge errors to Sentry — leave it unset to launch without
+one; every `Sentry.init` call runs with `enabled: false` and is a
+pure no-op until it's set. `GIT_SHA` (set by hand here; Vercel would
+set `VERCEL_GIT_COMMIT_SHA` itself) tags events with the deployed
+commit. `SENTRY_AUTH_TOKEN`/`SENTRY_ORG`/`SENTRY_PROJECT` are only
+needed for build-time source map upload — skip them too if you don't
+need readable stack traces in Sentry yet.
 
 Never `cat`/log this file. Validate it without printing any value:
 
@@ -230,7 +240,7 @@ traffic at risk here yet:
 - [ ] Reports page loads this month's numbers without error.
 - [ ] `select * from cron.job_run_details order by start_time desc limit 10;`
       in Supabase SQL Editor shows recent `succeeded` rows for the
-      four pg_cron-scheduled jobs (reports/automations/flows/coupon-expiry).
+      five pg_cron-scheduled jobs (reports/automations/flows/coupon-expiry/error-cleanup).
 
 (Inbound-message and webhook-signature checks move to step 9, since
 they need Meta actually pointed at this domain first.)

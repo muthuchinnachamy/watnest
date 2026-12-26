@@ -178,6 +178,7 @@ and `docs/DEPLOY_VPS.md` both link here instead of repeating it:
 | `watnest-automations` | `*/2 * * * *` | every 2 min | Resumes automations paused on a Wait step. |
 | `watnest-flows` | `*/15 * * * *` | every 15 min | Times out abandoned Flow runs. |
 | `watnest-coupon-expiry` | `0 2 * * *` | 07:30 daily | Marks expired, unredeemed welcome coupons. |
+| `watnest-error-cleanup` | `0 3 * * *` | 08:30 daily | Deletes `app_errors` rows older than 30 days (P0 Part E). |
 
 ```sql
 select cron.schedule(
@@ -246,6 +247,21 @@ select cron.schedule(
   $$
   select net.http_post(
     url := 'https://watnest.homebutton.tech/api/cron/coupon-expiry',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+select cron.schedule(
+  'watnest-error-cleanup',
+  '0 3 * * *',
+  $$
+  select net.http_post(
+    url := 'https://watnest.homebutton.tech/api/cron/error-cleanup',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')

@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useBusinessRole } from "@/hooks/use-business-role";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useNewEnquiryCount } from "@/hooks/use-new-enquiry-count";
+import { useAdminErrorCount } from "@/hooks/use-admin-error-count";
 import {
   LayoutDashboard,
   MessageSquare,
@@ -26,6 +27,7 @@ import {
   UserPlus,
   FileBarChart,
   ShoppingBag,
+  AlertTriangle,
 } from "lucide-react";
 import {
   Avatar,
@@ -83,6 +85,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const { role } = useBusinessRole();
   const totalUnread = useTotalUnread();
   const newEnquiryCount = useNewEnquiryCount();
+  const adminErrorCount = useAdminErrorCount(isPlatformAdmin);
 
   // Platform-admin-only cross-business view (M1-2, PLATFORM_ADMIN_EMAILS)
   // — never shown to a regular shop-owner account.
@@ -92,6 +95,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           ...navItems,
           { href: "/admin/businesses", label: "Admin", icon: ShieldCheck },
           { href: "/admin/leads", label: "Leads", icon: UserPlus },
+          { href: "/admin/errors", label: "Errors", icon: AlertTriangle },
         ]
       : navItems
   ).filter((item) => item.href !== "/reports" || role === "owner");
@@ -180,6 +184,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                 item.href === "/inbox" && totalUnread > 0 && !isActive;
               const enquiryBadge =
                 item.href === "/enquiries" && newEnquiryCount > 0 ? newEnquiryCount : null;
+              const errorBadge =
+                item.href === "/admin/errors" && adminErrorCount > 0 ? adminErrorCount : null;
 
               return (
                 <li key={item.href}>
@@ -218,6 +224,14 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                         className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
                       >
                         {enquiryBadge}
+                      </span>
+                    )}
+                    {errorBadge !== null && (
+                      <span
+                        aria-label={`${errorBadge} error${errorBadge === 1 ? "" : "s"} in the last 24h`}
+                        className="flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-semibold text-slate-950"
+                      >
+                        {errorBadge}
                       </span>
                     )}
                   </Link>

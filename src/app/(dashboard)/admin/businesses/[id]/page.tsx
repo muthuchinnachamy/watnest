@@ -23,6 +23,7 @@ import { PLANS, STAFF_LIMIT, type Plan } from '@/lib/plans/features';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
+import { ErrorsTable } from '@/app/(dashboard)/admin/errors/page';
 
 interface Member {
   user_id: string;
@@ -495,6 +496,15 @@ export default function AdminBusinessDetailPage() {
           <Button size="sm" className="mt-3" onClick={handleSaveNotes} disabled={savingNotes}>
             {savingNotes ? 'Saving…' : 'Save notes'}
           </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="border-slate-800 bg-slate-900">
+        <CardContent className="p-5">
+          <h3 className="text-sm font-semibold text-white">Errors</h3>
+          <div className="mt-3">
+            <ErrorsTable businessId={business.id} />
+          </div>
         </CardContent>
       </Card>
 

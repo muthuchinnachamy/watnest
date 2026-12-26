@@ -15,6 +15,7 @@ import { sendTemplateWithFallbacks } from './template-send';
 import { buildButtonPayload } from './button-actions';
 import { getWhatsAppClient, type WhatsAppClient } from '@/lib/whatsapp/account-resolver';
 import { assertBusinessActive } from '@/lib/business/access';
+import { reportError } from '@/lib/errors/report';
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -254,7 +255,7 @@ async function finalizeIfDone(db: SupabaseClient, broadcastId: string): Promise<
 
   const { data: bc } = await db
     .from('broadcasts')
-    .select('sent_count, status')
+    .select('sent_count, status, business_id, name')
     .eq('id', broadcastId)
     .maybeSingle();
   if (!bc || !['queued', 'sending', 'scheduled'].includes(bc.status as string)) return;
@@ -265,6 +266,16 @@ async function finalizeIfDone(db: SupabaseClient, broadcastId: string): Promise<
     .update({ status: finalStatus })
     .eq('id', broadcastId)
     .in('status', ['queued', 'sending', 'scheduled']);
+
+  if (finalStatus === 'failed') {
+    reportError({
+      source: 'worker',
+      code: 'broadcast_failed',
+      message: `Broadcast "${bc.name as string}" sent to 0 recipients`,
+      businessId: (bc.business_id as string) ?? null,
+      context: { broadcast_id: broadcastId },
+    }).catch(() => {});
+  }
 }
 
 export async function runWorkerCycle(

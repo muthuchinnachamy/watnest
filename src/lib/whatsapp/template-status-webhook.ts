@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { reportError } from '@/lib/errors/report'
 
 /**
  * Meta's template lifecycle, TitleCase to match the DB's existing
@@ -71,25 +72,25 @@ async function findTemplateForWebhookEvent(
   db: SupabaseClient,
   wabaId: string,
   identity: TemplateWebhookIdentity,
-): Promise<{ id: string } | null> {
+): Promise<{ id: string; business_id: string; name: string } | null> {
   if (identity.message_template_id != null) {
     const { data } = await db
       .from('message_templates')
-      .select('id')
+      .select('id, business_id, name')
       .eq('meta_template_id', String(identity.message_template_id))
       .maybeSingle()
-    if (data) return data as { id: string }
+    if (data) return data as { id: string; business_id: string; name: string }
   }
 
   if (identity.message_template_name && identity.message_template_language) {
     const { data } = await db
       .from('message_templates')
-      .select('id')
+      .select('id, business_id, name')
       .eq('waba_id', wabaId)
       .eq('name', identity.message_template_name)
       .eq('language', identity.message_template_language)
       .maybeSingle()
-    if (data) return data as { id: string }
+    if (data) return data as { id: string; business_id: string; name: string }
   }
 
   return null
@@ -129,6 +130,18 @@ export async function handleTemplateStatusUpdate(
     .eq('id', template.id)
 
   if (error) throw new Error(`template status update failed: ${error.message}`)
+
+  if (status === 'Rejected') {
+    // Never put the template's body/content here — code + reason only.
+    reportError({
+      source: 'webhook',
+      code: 'template_rejected',
+      message: `Template "${template.name}" was rejected${rejectionReason ? ` (${rejectionReason})` : ''}`,
+      businessId: template.business_id,
+      context: { template_id: template.id, reason: rejectionReason },
+    }).catch(() => {})
+  }
+
   return { matched: true }
 }
 

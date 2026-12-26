@@ -12,7 +12,11 @@ interface FakeRow {
   waba_id?: string
   name?: string
   language?: string
+  business_id?: string
 }
+
+const reportErrorMock = vi.fn(async (..._args: unknown[]) => {})
+vi.mock('@/lib/errors/report', () => ({ reportError: (...args: unknown[]) => reportErrorMock(...args) }))
 
 function makeFakeDb(rows: FakeRow[], updateError: { message: string } | null = null) {
   const updates: Array<{ id: string; patch: Record<string, unknown> }> = []
@@ -28,7 +32,10 @@ function makeFakeDb(rows: FakeRow[], updateError: { message: string } | null = n
         const match = rows.find((r) =>
           Object.entries(filters).every(([k, v]) => (r as unknown as Record<string, unknown>)[k] === v),
         )
-        return { data: match ? { id: match.id } : null, error: null }
+        return {
+          data: match ? { id: match.id, business_id: match.business_id ?? 'biz-x', name: match.name ?? 'tpl' } : null,
+          error: null,
+        }
       },
     }
     return builder
@@ -68,6 +75,7 @@ describe('handleTemplateStatusUpdate', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    reportErrorMock.mockClear()
   })
 
   it('approved: matches by message_template_id and clears any rejection reason', async () => {
@@ -87,7 +95,7 @@ describe('handleTemplateStatusUpdate', () => {
   })
 
   it('rejected with reason: stores the real reason code, not NONE', async () => {
-    const { db, updates } = makeFakeDb([{ id: 'tpl-2', meta_template_id: '777' }])
+    const { db, updates } = makeFakeDb([{ id: 'tpl-2', meta_template_id: '777', business_id: 'biz-2', name: 'offer' }])
 
     const result = await handleTemplateStatusUpdate(db, 'waba-1', {
       message_template_id: 777,
@@ -99,6 +107,15 @@ describe('handleTemplateStatusUpdate', () => {
     expect(updates[0].patch).toEqual(
       expect.objectContaining({ status: 'Rejected', rejection_reason: 'INVALID_FORMAT' }),
     )
+    expect(reportErrorMock).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'webhook', code: 'template_rejected', businessId: 'biz-2' }),
+    )
+  })
+
+  it('approved: does not report an error', async () => {
+    const { db } = makeFakeDb([{ id: 'tpl-1', meta_template_id: '555' }])
+    await handleTemplateStatusUpdate(db, 'waba-1', { message_template_id: '555', event: 'APPROVED' })
+    expect(reportErrorMock).not.toHaveBeenCalled()
   })
 
   it('unknown template: logs the id only and returns without throwing or updating', async () => {

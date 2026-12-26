@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 /**
  * Baseline security headers applied to every response.
@@ -127,4 +128,19 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * Source-map upload (P0 Part E) only runs when SENTRY_AUTH_TOKEN is
+ * set — without it, `withSentryConfig` would otherwise still try to
+ * talk to Sentry's API at build time and fail/warn noisily on every
+ * `next build`, including this sandbox's and CI's, which have no
+ * Sentry project configured at all.
+ */
+export default process.env.SENTRY_AUTH_TOKEN
+  ? withSentryConfig(nextConfig, {
+      org: process.env.SENTRY_ORG,
+      project: process.env.SENTRY_PROJECT,
+      silent: true,
+      widenClientFileUpload: true,
+      bundleSizeOptimizations: { excludeDebugStatements: true },
+    })
+  : nextConfig;
