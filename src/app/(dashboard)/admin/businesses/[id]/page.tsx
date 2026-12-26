@@ -24,6 +24,7 @@ import { OnboardingChecklist } from '@/components/business/onboarding-checklist'
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
 import { ErrorsTable } from '@/app/(dashboard)/admin/errors/page';
+import { DebugPanel } from '@/components/admin/debug-panel';
 
 interface Member {
   user_id: string;
@@ -307,6 +308,12 @@ export default function AdminBusinessDetailPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        <Link href={`/admin/businesses/${business.id}/support`}>
+          <Button variant="outline" size="sm" className="border-amber-500/40 bg-transparent text-amber-300 hover:bg-amber-500/10">
+            <ShieldAlert className="size-3.5" />
+            Open as support (read-only)
+          </Button>
+        </Link>
         <Link href={`/reports?businessId=${business.id}`}>
           <Button variant="outline" size="sm" className="border-slate-700 bg-transparent text-slate-300 hover:bg-slate-800">
             <FileBarChart className="size-3.5" />
@@ -504,6 +511,15 @@ export default function AdminBusinessDetailPage() {
           <h3 className="text-sm font-semibold text-white">Errors</h3>
           <div className="mt-3">
             <ErrorsTable businessId={business.id} />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card className="border-slate-800 bg-slate-900">
+        <CardContent className="p-5">
+          <h3 className="text-sm font-semibold text-white">Debug</h3>
+          <div className="mt-3">
+            <DebugPanel businessId={business.id} />
           </div>
         </CardContent>
       </Card>
