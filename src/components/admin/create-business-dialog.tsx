@@ -289,6 +289,8 @@ export function CreateBusinessDialog({
             <ShareOnboardingMessage
               businessName={created.name}
               ownerName={ownerName}
+              ownerPhone={ownerPhone}
+              connectionType={connectionType === 'coexistence' ? 'coexistence' : 'api_only'}
               loginUrl={`${typeof window !== 'undefined' ? window.location.origin : ''}/login`}
             />
           ) : null}
