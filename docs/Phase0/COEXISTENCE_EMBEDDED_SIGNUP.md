@@ -96,10 +96,20 @@ build follows this section, not the original text where they conflict:
 
 ## PART 1: Meta setup (do this before running the prompt)
 
-1. **developers.facebook.com → Watnest app → WhatsApp → Embedded Signup Builder** → open your configuration (config_id `1436…`):
-   - Enable **WhatsApp Business app onboarding (Coexistence)**, also shown as "Onboard WhatsApp Business app users".
-   - Keep Cloud API onboarding enabled too, so API-only clients can use the same button.
-   - **Allowed domains:** add `watnest.homebutton.tech`.
+1. **developers.facebook.com → Watnest app → Facebook Login for Business → Configurations** → open (or create) a
+   configuration with **Login variation = "WhatsApp Embedded Signup"**, Products = **WhatsApp Cloud API**
+   (+ Marketing Messages API for WhatsApp, if you want that too — unrelated to Coexistence either way):
+   - **Correction (verified against Meta's own docs, 2026-12-27): there is no separate Coexistence toggle
+     or product checkbox in this dashboard screen.** Coexistence is enabled entirely in code — the
+     `featureType: 'whatsapp_business_app_onboarding'` value in `FB.login()`'s `extras` (already in
+     `embedded-signup-panel.tsx`) is what makes it Coexistence instead of API-only; one configuration here
+     covers both. Verification per Meta's docs: enter a number already on the WhatsApp Business app —
+     if the flow continues into the "connect that WhatsApp Business app account" steps, it's working.
+   - **Allowed domains:** add `watnest.homebutton.tech` (same configuration, or under the app's own
+     Facebook Login for Business settings — Meta's docs don't pin down which exact sub-screen).
+   - The **config_id** is captured "when you complete the configuration flow" (Meta's own wording) —
+     exact dashboard location not confirmed from docs alone; check the configuration's own summary/list
+     entry, or any "view code"/sample snippet it offers (it appears there as `config_id: '<...>'`).
 2. **WhatsApp → Configuration → Webhook fields**: subscribe to these, on top of the 3 existing fields:
    - `smb_message_echoes`: messages the owner sends from the phone app.
    - `smb_app_state_sync`: contacts sync.
