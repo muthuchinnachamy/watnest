@@ -56,4 +56,17 @@ describe('GET /auth/confirm', () => {
     expect(res.headers.get('location')).toBe('http://localhost/login?error=auth_confirm_failed')
     expect(verifyOtpMock).not.toHaveBeenCalled()
   })
+
+  it('prefers NEXT_PUBLIC_SITE_URL over the request origin for the redirect — a proxy that forwards the wrong Host would otherwise send the browser to an internal bind address', async () => {
+    const original = process.env.NEXT_PUBLIC_SITE_URL
+    process.env.NEXT_PUBLIC_SITE_URL = 'https://watnest.homebutton.tech'
+    try {
+      verifyOtpMock.mockResolvedValue({ error: null })
+      const res = await GET(makeRequest('/auth/confirm?token_hash=abc123&type=invite&next=/accept-invite'))
+      expect(res.headers.get('location')).toBe('https://watnest.homebutton.tech/accept-invite')
+    } finally {
+      if (original === undefined) delete process.env.NEXT_PUBLIC_SITE_URL
+      else process.env.NEXT_PUBLIC_SITE_URL = original
+    }
+  })
 })

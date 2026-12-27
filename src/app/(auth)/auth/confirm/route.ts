@@ -16,7 +16,13 @@ import type { EmailOtpType } from '@supabase/supabase-js'
  * page.
  */
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url)
+  const { searchParams, origin: requestOrigin } = new URL(request.url)
+  // Prefer the configured site URL over the request's own origin — a
+  // reverse proxy that doesn't forward the Host header (missing
+  // `proxy_set_header Host $host;`) makes Next.js see its own internal
+  // bind address (e.g. localhost:3100) as the origin, sending the
+  // final redirect there instead of the public domain.
+  const origin = process.env.NEXT_PUBLIC_SITE_URL || requestOrigin
   const token_hash = searchParams.get('token_hash')
   const type = searchParams.get('type') as EmailOtpType | null
   const next = safeNextPath(searchParams.get('next'))

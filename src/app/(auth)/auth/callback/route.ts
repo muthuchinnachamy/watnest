@@ -19,7 +19,10 @@ import { safeNextPath } from '@/lib/auth/safe-redirect'
  * `updateUser({ password })` is expected to immediately follow.
  */
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url)
+  const { searchParams, origin: requestOrigin } = new URL(request.url)
+  // See /auth/confirm's route.ts for why NEXT_PUBLIC_SITE_URL wins
+  // over the request's own origin.
+  const origin = process.env.NEXT_PUBLIC_SITE_URL || requestOrigin
   const code = searchParams.get('code')
   const next = safeNextPath(searchParams.get('next'))
 
