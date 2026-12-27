@@ -104,9 +104,14 @@ build follows this section, not the original text where they conflict:
    - `smb_message_echoes`: messages the owner sends from the phone app.
    - `smb_app_state_sync`: contacts sync.
    - `history`: up to 6 months of old chats.
-   - `account_update`: disconnects and offboarding.
+   - `account_update`: disconnects, offboarding, and reconnects.
 3. **Facebook Login for Business → Settings → Allowed domains for the JavaScript SDK**: add `https://watnest.homebutton.tech`.
-4. Add `META_ES_CONFIG_ID=<full config id>` to `.env.production` on the VPS. Keep `ES_ENABLED=false` until the test in Part 3 passes.
+4. Add to `.env.production` on the VPS (see `.env.production.example` for the full block):
+   `ES_ENABLED=true`, `NEXT_PUBLIC_ES_ENABLED=true`, `NEXT_PUBLIC_META_APP_ID=<same numeric id as META_APP_ID>`,
+   `NEXT_PUBLIC_META_ES_CONFIG_ID=<full config id>`. All four are the client-side
+   `embedded-signup-panel.tsx` + the server route's actual env vars — `META_ES_CONFIG_ID`
+   (no `NEXT_PUBLIC_` prefix) would never reach the browser, so it's not what the build
+   reads. Keep both `ES_ENABLED` flags `false`/unset until the test in Part 3 passes.
 
 ---
 
@@ -260,10 +265,18 @@ Then a local commit "coexistence + in-app embedded signup" and push when green.
 ## PART 3: Test plan (after deploy)
 
 1. VPS: `bash deploy/update.sh` (or git pull → npm ci → build → pm2 reload).
-2. Run Supabase `db push` from your Mac for the new migration.
-3. Set `ES_ENABLED=true` in `.env.production`, then `pm2 reload deploy/ecosystem.config.js --update-env`.
-4. **Test number:** a WhatsApp Business app number used for 7+ days (a friend's or relative's shop). Turn off its 2FA PIN.
-5. In Watnest: Admin → create a test business → log in as its owner → Settings → WhatsApp → **Connect WhatsApp** → complete the flow on the phone (QR / code).
+2. Run Supabase `db push` from your Mac for migration 058 (dev project first, then prod).
+3. Set `ES_ENABLED=true`, `NEXT_PUBLIC_ES_ENABLED=true`, `NEXT_PUBLIC_META_APP_ID`,
+   `NEXT_PUBLIC_META_ES_CONFIG_ID` in `.env.production`, then
+   `pm2 reload deploy/ecosystem.config.js --update-env`.
+4. **Test number:** a number actively used on the WhatsApp Business app (latest
+   version) — a friend's or relative's shop is fine. Recommended: turn off its
+   2-step verification PIN first to avoid signup issues (not a confirmed Meta
+   requirement, just a practical precaution).
+5. In Watnest: Admin → create a test business → log in as its owner → Settings →
+   **Connect Number** tab → **Connect WhatsApp (self-service)** card → tick the
+   pre-check box → **Connect WhatsApp** → complete Meta's popup on the phone
+   (QR / code), choosing the WhatsApp Business app option for Coexistence.
 6. Check:
    - status Connected, badge Coexistence;
    - contacts imported;
@@ -281,19 +294,21 @@ Then a local commit "coexistence + in-app embedded signup" and push when green.
 **English**
 Before we connect your WhatsApp to Watnest (10 minutes):
 1. Use the **WhatsApp Business** app (not regular WhatsApp) and update it to the latest version.
-2. Your number must have been used on the WhatsApp Business app for at least **7 days**.
-3. Turn **OFF two-step verification**: WhatsApp Business → Settings → Account → Two-step verification → Turn off.
-4. Keep your **Facebook login** ready (the account that manages your business page).
-5. Add a **payment card** in WhatsApp Manager. Meta charges about ₹1 per promotional message directly to your card.
-6. After connecting, keep using your phone app as usual. Open it at least **once every 13 days**.
-7. WhatsApp Web / linked devices may log out once. Just link them again.
+2. Recommended: turn **OFF two-step verification** first, to avoid signup issues —
+   WhatsApp Business → Settings → Account → Two-step verification → Turn off.
+3. Keep your **Facebook login** ready (the account that manages your business page).
+4. Add a **payment card** in WhatsApp Manager. Meta charges about ₹1 per promotional message directly to your card.
+5. After connecting, keep using your phone app as usual. Open it about **once every 14 days**
+   (Meta's limit) — Watnest will remind you from day 12.
+6. WhatsApp Web / linked devices may log out once. Just link them again.
 
 **தமிழ்**
 Watnest-ல் உங்கள் WhatsApp-ஐ இணைப்பதற்கு முன் (10 நிமிடம்):
 1. **WhatsApp Business** app பயன்படுத்துங்கள் (சாதாரண WhatsApp அல்ல). அதை சமீபத்திய version-க்கு update செய்யுங்கள்.
-2. உங்கள் number குறைந்தது **7 நாட்கள்** WhatsApp Business app-ல் பயன்படுத்தப்பட்டிருக்க வேண்டும்.
-3. **Two-step verification-ஐ OFF செய்யுங்கள்**: Settings → Account → Two-step verification → Turn off.
-4. உங்கள் business page-ஐ நிர்வகிக்கும் **Facebook login** தயாராக வைத்திருங்கள்.
-5. WhatsApp Manager-ல் **payment card** சேர்க்கவும். ஒவ்வொரு promotional message-க்கும் சுமார் ₹1-ஐ Meta நேரடியாக உங்கள் card-ல் வசூலிக்கும்.
-6. இணைத்த பிறகும் உங்கள் phone app-ஐ வழக்கம் போல் பயன்படுத்தலாம். குறைந்தது **13 நாட்களுக்கு ஒருமுறை** app-ஐ திறக்கவும்.
-7. WhatsApp Web / linked devices ஒருமுறை logout ஆகலாம். மீண்டும் link செய்தால் போதும்.
+2. பரிந்துரை: **Two-step verification-ஐ OFF செய்யுங்கள்** முதலில், signup சிக்கல்களைத் தவிர்க்க —
+   Settings → Account → Two-step verification → Turn off.
+3. உங்கள் business page-ஐ நிர்வகிக்கும் **Facebook login** தயாராக வைத்திருங்கள்.
+4. WhatsApp Manager-ல் **payment card** சேர்க்கவும். ஒவ்வொரு promotional message-க்கும் சுமார் ₹1-ஐ Meta நேரடியாக உங்கள் card-ல் வசூலிக்கும்.
+5. இணைத்த பிறகும் உங்கள் phone app-ஐ வழக்கம் போல் பயன்படுத்தலாம். சுமார் **14 நாட்களுக்கு ஒருமுறை**
+   (Meta-வின் வரம்பு) app-ஐ திறக்கவும் — 12வது நாளில் இருந்து Watnest நினைவூட்டும்.
+6. WhatsApp Web / linked devices ஒருமுறை logout ஆகலாம். மீண்டும் link செய்தால் போதும்.
