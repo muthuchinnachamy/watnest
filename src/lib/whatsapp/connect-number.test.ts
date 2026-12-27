@@ -75,6 +75,19 @@ describe('connectWhatsAppNumber', () => {
     )
   })
 
+  it('registers with the admin-supplied PIN instead of a random one (STATUS.md open item 2)', async () => {
+    getPhoneNumberStatus.mockResolvedValue({ status: 'PENDING', display_phone_number: '+911234567890' })
+    registerPhoneNumber.mockResolvedValue(undefined)
+    subscribeApp.mockResolvedValue(undefined)
+    const db = fakeDb({ existingLink: null, currentDefault: null })
+
+    await connectWhatsAppNumber(db as never, { ...ARGS, pin: '246810' })
+
+    expect(registerPhoneNumber).toHaveBeenCalledWith(
+      expect.objectContaining({ phoneNumberId: 'pnid-1', accessToken: 'sys-token', pin: '246810' }),
+    )
+  })
+
   it('surfaces the partner-share hint on a permission error (code 100/200/10)', async () => {
     getPhoneNumberStatus.mockRejectedValue(new MetaApiError('No permission', 403, 100))
     const db = fakeDb({})

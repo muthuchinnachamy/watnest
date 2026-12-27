@@ -26,8 +26,11 @@ vi.mock('@/lib/admin/admin-client', () => ({
   supabaseAdmin: () => ({}),
 }))
 
+const connectWhatsAppNumberMock = vi.hoisted(() =>
+  vi.fn(async () => ({ success: true, steps: [{ step: 'save', ok: true, message: 'ok' }] })),
+)
 vi.mock('@/lib/whatsapp/connect-number', () => ({
-  connectWhatsAppNumber: vi.fn(async () => ({ success: true, steps: [{ step: 'save', ok: true, message: 'ok' }] })),
+  connectWhatsAppNumber: connectWhatsAppNumberMock,
 }))
 
 function postRequest(body: unknown) {
@@ -39,6 +42,7 @@ describe('POST /api/business/whatsapp-accounts/connect', () => {
     state.user = null
     state.membership = null
     process.env.WHATSAPP_SYSTEM_TOKEN = 'system-token'
+    connectWhatsAppNumberMock.mockClear()
   })
 
   it('403s an unauthenticated request', async () => {
@@ -71,5 +75,25 @@ describe('POST /api/business/whatsapp-accounts/connect', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.success).toBe(true)
+  })
+
+  it('passes an admin-supplied PIN through to the connect flow (STATUS.md open item 2)', async () => {
+    state.user = { id: 'admin-1', email: 'admin@watnest.tech' }
+    state.membership = { business_id: 'biz-1', role: 'owner' }
+    const { POST } = await import('./route')
+    await POST(postRequest({ wabaId: 'waba-1', phoneNumberId: 'pnid-1', pin: '135790' }))
+    expect(connectWhatsAppNumberMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pin: '135790' }),
+    )
+  })
+
+  it('400s a PIN that is not exactly 6 digits', async () => {
+    state.user = { id: 'owner-1', email: 'owner@shop.test' }
+    state.membership = { business_id: 'biz-1', role: 'owner' }
+    const { POST } = await import('./route')
+    const res = await POST(postRequest({ wabaId: 'waba-1', phoneNumberId: 'pnid-1', pin: '12' }))
+    expect(res.status).toBe(400)
+    expect(connectWhatsAppNumberMock).not.toHaveBeenCalled()
   })
 })

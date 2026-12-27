@@ -68,6 +68,7 @@ interface Detail {
     archived_at: string | null;
     notes: string | null;
     created_at: string;
+    connection_type: 'coexistence' | 'api_only' | null;
   };
   members: Member[];
   whatsapp_account: { phone_number_id: string; display_name: string | null; status: string } | null;
@@ -612,7 +613,7 @@ export default function AdminBusinessDetailPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <ConnectNumberPanel businessId={business.id} />
+        <ConnectNumberPanel businessId={business.id} connectionType={business.connection_type} />
         <OffersPanel businessId={business.id} />
       </div>
 

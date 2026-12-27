@@ -9,11 +9,11 @@ https://watnest.homebutton.tech on a Hostinger VPS (Mumbai), serving
 real clients. Core product (multi-business WhatsApp CRM: inbox,
 broadcasts, templates, contacts, reports, admin/client management,
 plans) is built and deployed. Admin onboarding today is API-only
-(no in-app Embedded Signup yet). Open item 1 (webhook diagnostics)
-is now built (commit `a6490dc`) but migration 057 isn't applied to
-any DB yet — see "Migrations" under Prod facts. Current focus: open
-item 2, an admin "Finish setup" button to make API-only onboarding
-self-service for admins.
+(no in-app Embedded Signup yet). Open items 1 (webhook diagnostics)
+and 2 ("Finish setup" for API-only clients) are now both built, but
+migration 057 isn't applied to any DB yet — see "Migrations" under
+Prod facts. Current focus: open item 3, in-app Embedded Signup +
+Coexistence.
 
 ## Done (recent → older)
 
@@ -86,17 +86,18 @@ investigation, don't conflate with the above.
         `webhook_configuration` fields on the existing health-check
         button; "last webhook received" per account from the new
         `whatsapp_accounts.last_webhook_at` column.
-- [ ] **2. Admin "Finish setup" button** for API-only clients
-      (Admin → Business → WhatsApp), using `WHATSAPP_SYSTEM_TOKEN`
-      server-side:
-  - [ ] Fetch phone status.
-  - [ ] Register if not registered (admin enters a 6-digit PIN, stored
-        encrypted).
-  - [ ] `POST /{waba}/subscribed_apps`.
-  - [ ] Verify.
-  - [ ] Save the `whatsapp_accounts` row.
-  - Idempotent, audit-logged, clear errors (e.g. "system user not
-    assigned to this WABA" → show the exact fix).
+- [x] **2. Admin "Finish setup" button** for API-only clients — reused
+      M1-4's `connectWhatsAppNumber()` (already did fetch-status →
+      register-if-needed → subscribe → save, idempotent, audit-logged,
+      with the exact-fix hint for "system user not assigned to this
+      WABA") instead of a parallel flow. Added its one real gap: a
+      caller-supplied `pin` (an Embedded-Signup number may already have
+      WhatsApp's 2-step PIN set, so an auto-generated one fails
+      registration) — threaded through `/api/business/whatsapp-
+      accounts/connect` to a new field on `ConnectNumberPanel`
+      (`connect-number-panel.tsx`), which already lived on the admin
+      business page and now reads "Finish setup" for
+      `connection_type === 'api_only'` businesses (migration 056).
 - [ ] **3. Coexistence + in-app Embedded Signup** — follow
       `docs/phase0/COEXISTENCE_EMBEDDED_SIGNUP.md` Part 2, behind
       `ES_ENABLED=false` until ready.
@@ -142,8 +143,8 @@ investigation, don't conflate with the above.
    commit).
 3. `src/lib/whatsapp/account-resolver.ts` (`getWhatsAppClient`) and
    `src/lib/whatsapp/meta-api.ts` — all Graph API calls go through these.
-4. For open item 2: `src/lib/whatsapp/meta-api.ts` (`registerPhoneNumber`,
-   `subscribeApp`) and the debug panel (Part G of
-   `ADMIN_CLIENT_MANAGEMENT_P0.md`) this reuses the pattern of.
+4. For open item 3: `docs/phase0/COEXISTENCE_EMBEDDED_SIGNUP.md` Part 2,
+   and `src/lib/whatsapp/connect-number.ts` for the manual flow it
+   will eventually replace for API-only/coexistence clients.
 5. `docs/ADMIN_GUIDE.md` for how the admin-facing features above are
    meant to be used operationally.

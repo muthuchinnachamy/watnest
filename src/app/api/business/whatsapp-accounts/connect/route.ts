@@ -10,6 +10,10 @@ const connectSchema = z.object({
   businessId: z.string().uuid().optional(),
   wabaId: z.string().trim().min(1),
   phoneNumberId: z.string().trim().min(1),
+  // STATUS.md open item 2: an API-only client's number may already
+  // have its own 2-step verification PIN set from their Embedded
+  // Signup — the admin supplies it instead of us generating one.
+  pin: z.string().regex(/^\d{6}$/, '6-digit PIN').optional(),
 })
 
 /**
@@ -53,6 +57,7 @@ export async function POST(request: NextRequest) {
     wabaId: parsed.data.wabaId,
     phoneNumberId: parsed.data.phoneNumberId,
     accessToken: systemToken,
+    pin: parsed.data.pin,
   })
 
   if (result.success) {

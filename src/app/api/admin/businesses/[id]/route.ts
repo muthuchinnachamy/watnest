@@ -32,7 +32,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { data: business, error: bizErr } = await db
     .from('businesses')
     .select(
-      'id, name, type, city, logo_url, plan, status, trial_ends_at, owner_phone, suspended_reason, suspended_at, archived_at, notes, created_at',
+      'id, name, type, city, logo_url, plan, status, trial_ends_at, owner_phone, suspended_reason, suspended_at, archived_at, notes, created_at, connection_type',
     )
     .eq('id', businessId)
     .maybeSingle()

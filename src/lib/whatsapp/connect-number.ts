@@ -21,6 +21,15 @@ export interface ConnectWhatsAppNumberArgs {
    *  partner-shared onboarding path always uses it, never a
    *  business-supplied token. */
   accessToken: string
+  /**
+   * Admin-supplied 6-digit registration PIN (STATUS.md open item 2:
+   * "Finish setup" for API-only clients). A number onboarded through
+   * the client's own Embedded Signup may already have WhatsApp's
+   * two-step verification PIN set — registering with a freshly
+   * generated one then fails. Omit for a brand-new number with no
+   * PIN set yet, where a random one is fine.
+   */
+  pin?: string
 }
 
 /** Meta error codes that mean "we don't have permission on this
@@ -49,7 +58,7 @@ export async function connectWhatsAppNumber(
   db: SupabaseClient,
   args: ConnectWhatsAppNumberArgs,
 ): Promise<ConnectResult> {
-  const { businessId, wabaId, phoneNumberId, accessToken } = args
+  const { businessId, wabaId, phoneNumberId, accessToken, pin: suppliedPin } = args
   const steps: ConnectStep[] = []
 
   let status
@@ -89,7 +98,7 @@ export async function connectWhatsAppNumber(
 
   let registerPinEncrypted: string | null = null
   if (status.status !== 'CONNECTED') {
-    const pin = randomSixDigitPin()
+    const pin = suppliedPin ?? randomSixDigitPin()
     try {
       await registerPhoneNumber({ phoneNumberId, accessToken, pin })
       registerPinEncrypted = encrypt(pin)
