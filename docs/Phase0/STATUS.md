@@ -10,10 +10,9 @@ real clients. Core product (multi-business WhatsApp CRM: inbox,
 broadcasts, templates, contacts, reports, admin/client management,
 plans) is built and deployed. Admin onboarding today is API-only
 (no in-app Embedded Signup yet). Open items 1 (webhook diagnostics)
-and 2 ("Finish setup" for API-only clients) are now both built, but
-migration 057 isn't applied to any DB yet — see "Migrations" under
-Prod facts. Current focus: open item 3, in-app Embedded Signup +
-Coexistence.
+and 2 ("Finish setup" for API-only clients) are both built, migration
+057 applied, and `5a8c5a8` deployed to prod (2026-12-27). Current
+focus: open item 3, in-app Embedded Signup + Coexistence.
 
 ## Done (recent → older)
 
@@ -73,9 +72,8 @@ investigation, don't conflate with the above.
 
 ## Open items (in this order unless told otherwise)
 
-- [x] **1. Webhook diagnostics** — built, `a6490dc`. **Migration 057
-      (adds `whatsapp_accounts.last_webhook_at`) is written but not
-      yet applied to dev or prod — apply before relying on it.**
+- [x] **1. Webhook diagnostics** — built, `a6490dc`; migration 057
+      applied and deployed (2026-12-27).
   - [x] Invalid-signature hits logged to `app_errors` with
         `entry[0].id` + "signed by a different Meta app" hint,
         rate-limited 1/5min, no payload body (webhook `route.ts` POST).
@@ -117,10 +115,8 @@ investigation, don't conflate with the above.
   (git pull, `npm ci`, build, `pm2 reload`).
 - Migrations: `npx supabase db push` from the Mac (CLI pinned to
   `2.122.1` — never upgrade it). Prod Supabase project: Mumbai region,
-  linked. Dev: Tokyo region project (`.env.local`). **Latest file:
-  057 (`057_whatsapp_accounts_last_webhook.sql`) — written/committed,
-  not yet applied anywhere (confirmed missing from the dev DB's
-  schema cache this session).**
+  linked. Dev: Tokyo region project (`.env.local`). Latest applied
+  file: 057 (`057_whatsapp_accounts_last_webhook.sql`), 2026-12-27.
 - Meta: app "Watnest" (`2957486041318142`), Verified Tech Provider;
   platform system user "Praveen" token in `WHATSAPP_SYSTEM_TOKEN`.
   Webhook route: `/api/whatsapp/webhook`
