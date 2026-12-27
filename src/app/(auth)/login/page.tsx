@@ -39,6 +39,14 @@ function LoginForm() {
   // unset/false — signup is invite-only unless explicitly opened up.
   const signupDisabled = searchParams.get("message") === "signup_disabled";
 
+  // Set by /auth/confirm or /auth/callback when verifying an
+  // invite/reset email link fails — almost always because the link
+  // was already used once (these are single-use) or has expired, not
+  // a real error worth a stack-trace-style message.
+  const linkExpired = ["auth_confirm_failed", "auth_callback_failed"].includes(
+    searchParams.get("error") ?? "",
+  );
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -81,6 +89,15 @@ function LoginForm() {
                 Contact us to get access.
                 <br />
                 அணுகலைப் பெற எங்களை தொடர்பு கொள்ளவும்.
+              </div>
+            )}
+            {linkExpired && (
+              <div className="rounded-lg border border-slate-700 bg-slate-800/60 px-4 py-3 text-sm text-slate-300">
+                This link has already been used or has expired — ask whoever invited you (or use
+                &quot;Forgot password?&quot; below) for a new one.
+                <br />
+                இந்த இணைப்பு ஏற்கனவே பயன்படுத்தப்பட்டது அல்லது காலாவதியானது — உங்களை அழைத்தவரிடம் (அல்லது கீழே
+                உள்ள &quot;கடவுச்சொல் மறந்துவிட்டதா?&quot;) ஒரு புதிய இணைப்பைக் கேளுங்கள்.
               </div>
             )}
             {error && (
