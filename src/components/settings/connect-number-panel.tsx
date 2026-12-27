@@ -104,9 +104,8 @@ export function ConnectNumberPanel({ businessId }: { businessId: string }) {
           Connect number (manual)
         </CardTitle>
         <CardDescription className="text-slate-400">
-          Until homebutton.tech is approved as a Tech Provider, share this
-          shop&apos;s WhatsApp account with us as a partner, then enter its
-          WABA id and phone number id below.
+          Share this shop&apos;s WhatsApp account with us as a partner, then
+          enter its WABA id and phone number id below.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
