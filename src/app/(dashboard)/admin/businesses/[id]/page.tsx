@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { Card, CardContent } from '@/components/ui/card';
@@ -18,7 +18,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart, Ban, RotateCcw, Archive } from 'lucide-react';
+import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart, Ban, RotateCcw, Archive, Trash2, Pencil } from 'lucide-react';
 import { PLANS, STAFF_LIMIT, type Plan } from '@/lib/plans/features';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
@@ -83,6 +83,7 @@ interface Detail {
  */
 export default function AdminBusinessDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [data, setData] = useState<Detail | null>(null);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +101,15 @@ export default function AdminBusinessDetailPage() {
   const [lifecycleDialog, setLifecycleDialog] = useState<'suspend' | 'archive' | 'reactivate' | null>(null);
   const [lifecycleReason, setLifecycleReason] = useState('');
   const [lifecycleSaving, setLifecycleSaving] = useState(false);
+
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  const [editMember, setEditMember] = useState<Member | null>(null);
+  const [editMemberName, setEditMemberName] = useState('');
+  const [editMemberEmail, setEditMemberEmail] = useState('');
+  const [savingMember, setSavingMember] = useState(false);
 
   async function reload() {
     const res = await fetch(`/api/admin/businesses/${params.id}`);
@@ -307,6 +317,57 @@ export default function AdminBusinessDetailPage() {
     }
   }
 
+  /** Permanent — requires typing the business's exact name to confirm
+   *  (server re-checks this too). On success there's nothing left to
+   *  show, so this navigates back to the business list. */
+  async function handleDeleteConfirm() {
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmName: deleteConfirmInput }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Delete failed (HTTP ${res.status})`);
+      toast.success(`${business.name} deleted`);
+      router.push('/admin/businesses');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to delete business');
+      setDeleting(false);
+    }
+  }
+
+  function openEditMember(member: Member) {
+    setEditMember(member);
+    setEditMemberName(member.full_name ?? '');
+    setEditMemberEmail(member.email ?? '');
+  }
+
+  /** Fixes an onboarding typo in a member's name or login email —
+   *  the only two fields nothing else in the admin UI lets you change
+   *  once the invite's gone out. */
+  async function handleSaveMember() {
+    if (!editMember) return;
+    setSavingMember(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${business.id}/members/${editMember.user_id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: editMemberName, email: editMemberEmail }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body?.error || `Save failed (HTTP ${res.status})`);
+      toast.success('Member updated');
+      setEditMember(null);
+      await reload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to update member');
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -402,6 +463,18 @@ export default function AdminBusinessDetailPage() {
             Archive
           </Button>
         )}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setDeleteConfirmInput('');
+            setDeleteDialogOpen(true);
+          }}
+          className="border-red-900/50 bg-transparent text-red-500 hover:bg-red-500/10"
+        >
+          <Trash2 className="size-3.5" />
+          Delete
+        </Button>
       </div>
       </div>
 
@@ -521,6 +594,15 @@ export default function AdminBusinessDetailPage() {
                     <Badge variant="outline" className="border-slate-700 capitalize text-slate-300">
                       {m.role}
                     </Badge>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => openEditMember(m)}
+                      className="text-slate-400 hover:text-white"
+                      title="Fix name or login email"
+                    >
+                      <Pencil className="size-3.5" />
+                    </Button>
                   </div>
                 </li>
               ))}
@@ -614,6 +696,80 @@ export default function AdminBusinessDetailPage() {
             </Button>
             <Button type="button" onClick={handleLifecycleConfirm} disabled={lifecycleSaving}>
               {lifecycleSaving ? 'Saving…' : 'Confirm'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleteDialogOpen} onOpenChange={(open) => !open && setDeleteDialogOpen(false)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete {business.name}?</DialogTitle>
+            <DialogDescription>
+              This permanently removes the business and everything in it — contacts, messages, broadcasts,
+              templates, all of it. There&apos;s no undo. Any owner/staff with no other business loses their
+              login too. If you just want to stop this account reversibly, use Suspend or Archive instead.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <label className="text-sm text-slate-400">
+              Type <span className="font-semibold text-white">{business.name}</span> to confirm
+            </label>
+            <Input
+              value={deleteConfirmInput}
+              onChange={(e) => setDeleteConfirmInput(e.target.value)}
+              className="border-slate-700 bg-slate-950 text-white"
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setDeleteDialogOpen(false)} disabled={deleting}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleDeleteConfirm}
+              disabled={deleting || deleteConfirmInput !== business.name}
+            >
+              {deleting ? 'Deleting…' : 'Permanently delete'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={editMember !== null} onOpenChange={(open) => !open && setEditMember(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit member</DialogTitle>
+            <DialogDescription>
+              Fixes a typo from onboarding. Changing the email changes their login immediately — no
+              confirmation email is sent.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm text-slate-400">Name</label>
+              <Input
+                value={editMemberName}
+                onChange={(e) => setEditMemberName(e.target.value)}
+                className="border-slate-700 bg-slate-950 text-white"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-sm text-slate-400">Login email</label>
+              <Input
+                value={editMemberEmail}
+                onChange={(e) => setEditMemberEmail(e.target.value)}
+                className="border-slate-700 bg-slate-950 text-white"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setEditMember(null)} disabled={savingMember}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={handleSaveMember} disabled={savingMember}>
+              {savingMember ? 'Saving…' : 'Save'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -250,3 +250,85 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   return NextResponse.json({ success: true })
 }
+
+const deleteSchema = z.object({
+  confirmName: z.string().trim().min(1, 'Type the business name to confirm'),
+})
+
+/**
+ * DELETE /api/admin/businesses/[id] — permanently removes a business
+ * and everything scoped to it (contacts, messages, broadcasts,
+ * templates, etc. — every business_id foreign key cascades). Requires
+ * typing the business's exact current name as confirmName in the
+ * body, since this can't be undone; Suspend/Archive (PATCH above)
+ * cover the reversible "stop this account" case, this is for cleaning
+ * up an onboarding mistake or a test business.
+ *
+ * Any member with no OTHER business (business_users row) has their
+ * auth account deleted too (profiles cascades off auth.users) —
+ * leaving them a login with nothing to sign into isn't useful. A
+ * member who's also on another business just loses access to this
+ * one; their account stays.
+ */
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id: businessId } = await params
+
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user || !isPlatformAdminEmail(user.email)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  const body = await request.json().catch(() => null)
+  const parsed = deleteSchema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
+  }
+
+  const db = supabaseAdmin()
+
+  const { data: business } = await db.from('businesses').select('id, name').eq('id', businessId).maybeSingle()
+  if (!business) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+  if (parsed.data.confirmName !== business.name) {
+    return NextResponse.json({ error: 'Business name did not match — nothing was deleted' }, { status: 400 })
+  }
+
+  const { data: roster } = await db.from('business_users').select('user_id').eq('business_id', businessId)
+  const memberUserIds = [...new Set((roster ?? []).map((r) => r.user_id as string))]
+
+  const orphanedUserIds: string[] = []
+  for (const uid of memberUserIds) {
+    const { count } = await db
+      .from('business_users')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', uid)
+      .neq('business_id', businessId)
+    if (!count) orphanedUserIds.push(uid)
+  }
+
+  // Logged before the delete, not after — target_business_id is
+  // ON DELETE SET NULL for existing rows, but a fresh insert still
+  // needs a real, currently-existing business to reference.
+  await db.from('audit_log').insert({
+    admin_user_id: user.id,
+    admin_email: user.email,
+    action: 'business_deleted',
+    target_business_id: businessId,
+    metadata: { name: business.name, member_count: memberUserIds.length, deleted_owner_user_ids: orphanedUserIds },
+  })
+
+  const { error: deleteErr } = await db.from('businesses').delete().eq('id', businessId)
+  if (deleteErr) {
+    return NextResponse.json({ error: deleteErr.message }, { status: 500 })
+  }
+
+  for (const uid of orphanedUserIds) {
+    await db.auth.admin.deleteUser(uid)
+  }
+
+  return NextResponse.json({ success: true, deletedOwnerUserIds: orphanedUserIds })
+}
