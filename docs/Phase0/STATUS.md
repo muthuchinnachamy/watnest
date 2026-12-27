@@ -9,9 +9,11 @@ https://watnest.homebutton.tech on a Hostinger VPS (Mumbai), serving
 real clients. Core product (multi-business WhatsApp CRM: inbox,
 broadcasts, templates, contacts, reports, admin/client management,
 plans) is built and deployed. Admin onboarding today is API-only
-(no in-app Embedded Signup yet). Current focus: webhook diagnostics
-for API-only client setups, then an admin "Finish setup" button to
-make that onboarding path self-service for admins.
+(no in-app Embedded Signup yet). Open item 1 (webhook diagnostics)
+is now built (commit `a6490dc`) but migration 057 isn't applied to
+any DB yet — see "Migrations" under Prod facts. Current focus: open
+item 2, an admin "Finish setup" button to make API-only onboarding
+self-service for admins.
 
 ## Done (recent → older)
 
@@ -71,16 +73,19 @@ investigation, don't conflate with the above.
 
 ## Open items (in this order unless told otherwise)
 
-- [ ] **1. Webhook diagnostics** (in progress)
-  - [ ] Log invalid-signature hits to `app_errors`: include `entry[0].id`
-        + hint "signed by a different Meta app"; rate-limited, no
-        payload body logged.
-  - [ ] Admin debug panel additions:
-    - [ ] "Check subscribed apps" — `GET /{waba}/subscribed_apps`,
-          warn if any app other than `META_APP_ID` is subscribed.
-    - [ ] "Phone webhook config" — `GET /{phone_id}?fields=status,
-          platform_type,webhook_configuration`.
-    - [ ] "Last webhook received" per WhatsApp account.
+- [x] **1. Webhook diagnostics** — built, `a6490dc`. **Migration 057
+      (adds `whatsapp_accounts.last_webhook_at`) is written but not
+      yet applied to dev or prod — apply before relying on it.**
+  - [x] Invalid-signature hits logged to `app_errors` with
+        `entry[0].id` + "signed by a different Meta app" hint,
+        rate-limited 1/5min, no payload body (webhook `route.ts` POST).
+  - [x] Debug panel (`debug-panel.tsx`): "Check subscribed apps" button
+        (new `getSubscribedApps()` in meta-api.ts, warns on any app id
+        other than `META_APP_ID`, or none); "Phone webhook config" free
+        via `getPhoneNumberStatus()`'s new `platform_type`/
+        `webhook_configuration` fields on the existing health-check
+        button; "last webhook received" per account from the new
+        `whatsapp_accounts.last_webhook_at` column.
 - [ ] **2. Admin "Finish setup" button** for API-only clients
       (Admin → Business → WhatsApp), using `WHATSAPP_SYSTEM_TOKEN`
       server-side:
@@ -111,7 +116,10 @@ investigation, don't conflate with the above.
   (git pull, `npm ci`, build, `pm2 reload`).
 - Migrations: `npx supabase db push` from the Mac (CLI pinned to
   `2.122.1` — never upgrade it). Prod Supabase project: Mumbai region,
-  linked. Dev: Tokyo region project (`.env.local`).
+  linked. Dev: Tokyo region project (`.env.local`). **Latest file:
+  057 (`057_whatsapp_accounts_last_webhook.sql`) — written/committed,
+  not yet applied anywhere (confirmed missing from the dev DB's
+  schema cache this session).**
 - Meta: app "Watnest" (`2957486041318142`), Verified Tech Provider;
   platform system user "Praveen" token in `WHATSAPP_SYSTEM_TOKEN`.
   Webhook route: `/api/whatsapp/webhook`
@@ -134,8 +142,8 @@ investigation, don't conflate with the above.
    commit).
 3. `src/lib/whatsapp/account-resolver.ts` (`getWhatsAppClient`) and
    `src/lib/whatsapp/meta-api.ts` — all Graph API calls go through these.
-4. For open item 1: `src/app/api/whatsapp/webhook/route.ts` (signature
-   check + routing) and the admin debug panel component (support/debug
-   mode, Part G of `ADMIN_CLIENT_MANAGEMENT_P0.md`).
+4. For open item 2: `src/lib/whatsapp/meta-api.ts` (`registerPhoneNumber`,
+   `subscribeApp`) and the debug panel (Part G of
+   `ADMIN_CLIENT_MANAGEMENT_P0.md`) this reuses the pattern of.
 5. `docs/ADMIN_GUIDE.md` for how the admin-facing features above are
    meant to be used operationally.
