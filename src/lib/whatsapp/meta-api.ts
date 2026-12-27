@@ -108,6 +108,14 @@ export interface PhoneNumberStatus {
   code_verification_status?: string
   /** Messaging tier, e.g. TIER_1K. */
   whatsapp_business_manager_messaging_limit?: string
+  /** CLOUD_API vs ON_PREMISE — webhook diagnostics (STATUS.md open
+   *  item 1): a number still on-premise can't receive Cloud API
+   *  webhooks at all, a common cause of "no inbound ever arrives". */
+  platform_type?: string
+  /** Which URL Meta is actually configured to call for this number.
+   *  Absent/empty is itself a signal — nothing is configured to call
+   *  us. `application` holds the callback URL when set. */
+  webhook_configuration?: { application?: string }
 }
 
 /**
@@ -130,6 +138,8 @@ export async function getPhoneNumberStatus(
     'status',
     'code_verification_status',
     'whatsapp_business_manager_messaging_limit',
+    'platform_type',
+    'webhook_configuration',
   ].join(',')
   const response = await fetch(`${META_API_BASE}/${phoneNumberId}?fields=${fields}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -179,6 +189,27 @@ export async function subscribeApp(args: SubscribeAppArgs): Promise<void> {
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
+}
+
+export interface SubscribedApp {
+  whatsapp_business_api_data?: { id?: string; name?: string; link?: string }
+}
+
+/** GET /{waba_id}/subscribed_apps — webhook diagnostics (STATUS.md
+ *  open item 1): lists every app subscribed to this WABA's webhooks,
+ *  so the admin debug panel can warn when an app other than ours
+ *  (`META_APP_ID`) is also subscribed — the usual cause of inbound
+ *  events going to, or being signed by, the wrong app. */
+export async function getSubscribedApps(args: SubscribeAppArgs): Promise<SubscribedApp[]> {
+  const { wabaId, accessToken } = args
+  const response = await fetch(`${META_API_BASE}/${wabaId}/subscribed_apps`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const body = (await response.json()) as { data?: SubscribedApp[] }
+  return body.data ?? []
 }
 
 // ============================================================

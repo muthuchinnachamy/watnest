@@ -6,6 +6,7 @@ import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
 import { assertBusinessActive } from '@/lib/business/access'
 import { canUseAutoReply, type BusinessPlanContext } from '@/lib/plans/features'
 import { reportError } from '@/lib/errors/report'
+import { checkRateLimit } from '@/lib/rate-limit'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { parseMetaStatusError } from '@/lib/whatsapp/meta-error-hints'
 import { getMediaUrl, downloadMedia, uploadMedia } from '@/lib/whatsapp/meta-api'
@@ -155,6 +156,22 @@ interface WhatsAppWebhookEntry {
   }>
 }
 
+/**
+ * Best-effort extraction of `entry[0].id` (the WABA id) from a webhook
+ * POST body that failed signature verification — diagnostic only, so
+ * malformed/non-JSON bodies just yield null instead of throwing.
+ * Never used for anything but a log/error-report hint: the body is
+ * unauthenticated at this point and its content is otherwise ignored.
+ */
+function extractFirstEntryId(rawBody: string): string | null {
+  try {
+    const parsed = JSON.parse(rawBody) as { entry?: Array<{ id?: string }> }
+    return parsed.entry?.[0]?.id ?? null
+  } catch {
+    return null
+  }
+}
+
 // GET - Webhook verification
 export async function GET(request: Request) {
   try {
@@ -264,13 +281,26 @@ export async function POST(request: Request) {
     // 401 (not 200) — we want Meta's delivery dashboard to show failures
     // loudly if a misconfiguration causes signatures to stop matching,
     // rather than silently eating events.
-    console.warn('[webhook] rejected request with invalid signature')
-    reportError({
-      source: 'webhook',
-      code: 'invalid_signature',
-      message: 'Rejected a webhook request with an invalid or missing x-hub-signature-256',
-      businessId: null,
-    }).catch(() => {})
+    const entryId = extractFirstEntryId(rawBody)
+    console.warn('[webhook] rejected request with invalid signature', { entryId })
+
+    // Rate-limited (1 per 5 min, global): a misconfigured legacy app
+    // hammering our webhook with its own (wrongly-signed) deliveries
+    // must not flood app_errors — the console.warn above still fires
+    // on every hit for anyone tailing logs live. No payload body is
+    // ever logged, only the WABA id Meta puts in entry[0].id.
+    if (checkRateLimit('webhook:invalid_signature', { limit: 1, windowMs: 5 * 60_000 }).success) {
+      reportError({
+        source: 'webhook',
+        code: 'invalid_signature',
+        message:
+          `Rejected a webhook request with an invalid or missing x-hub-signature-256` +
+          (entryId ? ` (entry id ${entryId})` : '') +
+          ' — likely signed by a different Meta app',
+        businessId: null,
+        context: entryId ? { entry_id: entryId } : undefined,
+      }).catch(() => {})
+    }
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
@@ -329,6 +359,24 @@ async function resolveBusinessForPhoneNumber(
       err instanceof Error ? err.message : err,
     )
     return null
+  }
+}
+
+/**
+ * Debug-panel diagnostic only (migration 057) — records when this
+ * specific WhatsApp account last received any webhook event, so an
+ * admin can tell a quiet number apart from a quiet business. Best-
+ * effort: a failure here must never affect message processing.
+ */
+async function touchLastWebhookAt(phoneNumberId: string): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin()
+      .from('whatsapp_accounts')
+      .update({ last_webhook_at: new Date().toISOString() })
+      .eq('phone_number_id', phoneNumberId)
+    if (error) console.warn('[webhook] touchLastWebhookAt failed:', error.message)
+  } catch (err) {
+    console.warn('[webhook] touchLastWebhookAt threw:', err instanceof Error ? err.message : err)
   }
 }
 
@@ -395,6 +443,10 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       if (!value.metadata) continue
       const phoneNumberId = value.metadata.phone_number_id
       const routed = await resolveBusinessForPhoneNumber(phoneNumberId)
+      // Debug panel's "last webhook received" per account (migration
+      // 057) — fire-and-forget, any event type counts (message or
+      // status), never blocks the rest of processing.
+      if (routed) void touchLastWebhookAt(phoneNumberId)
 
       // Handle status updates
       if (value.statuses) {

@@ -27,7 +27,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   const db = supabaseAdmin()
 
-  const [{ data: webhookEvents }, { data: recipients }, { data: templates }] = await Promise.all([
+  const [{ data: webhookEvents }, { data: recipients }, { data: templates }, { data: accounts }] = await Promise.all([
     db
       .from('webhook_events')
       .select('id, status, error, raw_payload, received_at')
@@ -42,6 +42,13 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       .order('updated_at', { ascending: false })
       .limit(20),
     db.from('message_templates').select('name, language, status, rejection_reason').eq('business_id', businessId),
+    // Migration 057: per-account "last webhook received" — a business
+    // with more than one connected number needs to see which specific
+    // one has gone quiet, not just the business as a whole.
+    db
+      .from('whatsapp_accounts')
+      .select('id, display_phone, phone_number_id, last_webhook_at')
+      .eq('business_id', businessId),
   ])
 
   const events = (webhookEvents ?? []).map((e) => {
@@ -59,5 +66,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     webhook_events: events,
     send_attempts: recipients ?? [],
     templates: templates ?? [],
+    accounts: (accounts ?? []).map((a) => ({
+      id: a.id,
+      display_phone: a.display_phone,
+      phone_number_id: a.phone_number_id,
+      last_webhook_at: a.last_webhook_at,
+    })),
   })
 }

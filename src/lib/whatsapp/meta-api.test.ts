@@ -6,6 +6,7 @@ import {
   buildTemplateComponents,
   sendTemplateMessage,
   uploadMedia,
+  getSubscribedApps,
 } from "./meta-api";
 
 // All assertions in this file run BEFORE the network call. We stub fetch
@@ -527,5 +528,44 @@ describe("uploadMedia", () => {
         filename: "header.jpg",
       }),
     ).rejects.toThrow(/Unsupported file type/);
+  });
+});
+
+describe("getSubscribedApps", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("GETs /{wabaId}/subscribed_apps and returns the data array", async () => {
+    let capturedUrl = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        capturedUrl = url;
+        return new Response(
+          JSON.stringify({ data: [{ whatsapp_business_api_data: { id: "app-1", name: "Watnest" } }] }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const apps = await getSubscribedApps({ wabaId: "waba-1", accessToken: "test-token" });
+
+    expect(capturedUrl).toContain("waba-1/subscribed_apps");
+    expect(apps).toEqual([{ whatsapp_business_api_data: { id: "app-1", name: "Watnest" } }]);
+  });
+
+  it("returns an empty array when Meta sends no data field", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })));
+    const apps = await getSubscribedApps({ wabaId: "waba-1", accessToken: "test-token" });
+    expect(apps).toEqual([]);
+  });
+
+  it("throws a MetaApiError when Meta rejects the call", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: { message: "Invalid OAuth", code: 190 } }), { status: 401 })),
+    );
+    await expect(getSubscribedApps({ wabaId: "waba-1", accessToken: "bad" })).rejects.toThrow(/Invalid OAuth/);
   });
 });

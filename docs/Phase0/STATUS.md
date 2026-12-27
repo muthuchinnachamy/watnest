@@ -1,78 +1,141 @@
-# WACRM status — what's done, what's next
+# Watnest status — what's done, what's next
 
-Living doc. Update it whenever a milestone lands or the priority list changes
-— don't let it drift out of date the way a one-off report would.
+Living doc. Update it at the end of every task — don't let it drift.
 
-## Done
+## Current state
 
-### T1–T9 — Phase 0 core (single demo number)
-| # | What | Evidence |
-|---|---|---|
-| T1 | Consent model (opt-in/opt-out, contact_consent_events) | migration 013, `bfffb29` |
-| T2 | Inbound webhook idempotency (dedupe by `message_id`) | migration 014, `cc96cf0` / `9b55229` |
-| T3 | STOP/START keyword handling, English + Tamil | `9f17379` |
-| T4 | QR opt-in ("OFFERS #tag") + welcome coupon | migration 022, `9cfa97e` |
-| T5 | Broadcast consent guard (marketing only to opt_in_status='yes') | `f25646a` |
-| T6 | Queued, throttled broadcast worker | migration 018, `6d6ba7d` |
-| T7 | IMAGE header templates for broadcasts | migration 019, `740e033` |
-| T8 | Generic quick-reply button actions (claim_offer/book_visit/get_details/price_list) | migration 020, `ba756fc` |
-| T9 | Monthly/weekly results report, owner WhatsApp summary, `/reports` | migration 032, `3b85d2d` |
+Watnest (by homebutton.tech) is **live in production** at
+https://watnest.homebutton.tech on a Hostinger VPS (Mumbai), serving
+real clients. Core product (multi-business WhatsApp CRM: inbox,
+broadcasts, templates, contacts, reports, admin/client management,
+plans) is built and deployed. Admin onboarding today is API-only
+(no in-app Embedded Signup yet). Current focus: webhook diagnostics
+for API-only client setups, then an admin "Finish setup" button to
+make that onboarding path self-service for admins.
 
-### M1-0 … M1-7 — multi-business (Phase 1)
-| # | What | Evidence |
-|---|---|---|
-| M1-0 | Status check + closed the open T1–T8 gaps (greeting/demo-video auto-reply, #demo vs shop-tag keyword routing) | migration 021 (`021_greeting_demo.sql`) |
-| M1-1 | `whatsapp_accounts` per business, `getWhatsAppClient` token resolver, webhook routes by `phone_number_id` | migration 023 |
-| M1-2 | Platform admin, `/admin/businesses`, owner invite, business roles (owner/staff) | migrations 024, 026 |
-| M1-3 | Per-business welcome offer, QR tag routing, QR download (PNG/SVG) | migrations 022, 027, 028 |
-| M1-4 | Connect a shop number (partner-shared WABA, manual), templates-per-business, coupon single-source-of-truth fix | `a952b32` (see `M1-4_CONNECT_NUMBER.md`) |
-| M1-5 | Plans/feature flags, trial handling, Watnest's own sales lead pipeline | `0abc7c9` |
-| M1-6 code | Deploy readiness: `scripts/check-env.ts`, `/api/health`, protected cron route, `supabase/bootstrap.md`, `docs/DEPLOY.md` | see `M1-6_PRODUCTION_DEPLOY.md` — **the actual production deployment itself is still pending, see #3 below** |
-| M1-7 | `business_id` tenant scoping on all 29 tenant tables, membership RLS via `is_business_member()` | migrations 033–036, `2014dff` / `0e279e4` |
+## Done (recent → older)
 
-### Other completed work
-- **Regression suite** — `scripts/regression-m1.ts` / `npm run test:regression`: real auth sessions (not service role) exercise RLS, staff-vs-owner gating, coupon redemption, report metrics, and a simulated signed webhook against the real dev DB. Caught and fixed the `business_id` gaps migration 034 missed (`0e279e4`).
-- **Auth fixes** — invited users getting stuck with no working password: session resolution now handles both PKCE and implicit link formats explicitly, and the password+confirmation write moved server-side (`/api/auth/accept-invite`, service-role Admin API) (`7b7824a`).
-- **Catalog demo** — WhatsApp product-catalog flow for the Watnest Demo business: language picker → main menu → category → product cards (photo+caption+buttons in one message) → Interested/Ask details/Visit shop/Hold/Talk-to-shop, each creating a `product_enquiries` row; `/enquiries` live dashboard; coupon issuing reused from the QR opt-in flow. Built as a dedicated module (`src/lib/catalog/*`), not on `src/lib/flows/*` — that engine has no image/location node types and can't branch on a dynamic product id. Full spec: `docs/Phase0/DEMO_CATALOG_FLOW.md`.
-- **Guided prospect flow** (this session, `4c7356d`) — replaced the old lead question (which raced with the catalog's own language picker, see former pending item 1) with a single resumable flow driven by `leads.capture_step`: demo video → language → role (owner/agent-individual/other) → business type (role-dependent list, "Other" asks free text) → mandatory details (confirm/change the WhatsApp profile name, then shop/business name + area for an owner, or just area for an individual/other) → "See a demo"/"Talk to us" → catalog → post-catalog CTA (book a call/pricing/talk to us). Phone is always read from WhatsApp, never asked. An unrelated free-text reply (blank, or MENU) is re-asked once politely before being accepted as-is, so no one gets stuck. "START" replays the whole thing; "MENU" still jumps straight into the catalog. Every field lands on the `leads` row and is now shown on `/admin/leads`. All branches (owner, individual, "Other", the Change-name path, and the re-ask) verified live end-to-end on the real demo WhatsApp number, not just in tests.
-- **Watnest production number cutover** (2026-12-13) — moved off the shared demo/dev number onto a dedicated production Meta app ("Watnest", app_id `2957486041318142`) and real number (`+91 99947 77298`, phone_number_id `1490010900860664`, waba_id `1818231826073601`), pointed at an ngrok tunnel for local dev testing ahead of Tech Provider video approval. Root-caused and fixed, in order: ngrok tunnel offline, `META_APP_SECRET` belonging to the wrong app (signature 401s), WABA never subscribed to app webhooks (`subscribed_apps` empty even after a dashboard "subscribe" attempt — fixed via a direct `POST /{waba_id}/subscribed_apps` call), and the new number only existing in the legacy `whatsapp_config` table instead of `whatsapp_accounts` (Phase 1 routing requires the latter). New `whatsapp_accounts` row inserted and set `is_default`; old dev number's row kept but demoted. Verified end-to-end via a full guided prospect flow over the real number. WhatsApp Business Profile About/Description also set for the Tech Provider approval video (Address/Email deliberately left blank — no fabricated data).
-- **Settings → Templates → "New Template" now actually submits to Meta** (2026-12-13) — previously it only inserted a local `Draft` row; `message_templates` now has `meta_template_id`/`rejection_reason` (migration 042). New `/api/whatsapp/templates/create` route validates (name normalization, Meta's `{{n}}` sequential-variable + sample-value rules, 3-button max), calls `createCustomTemplate` (`src/lib/whatsapp/custom-template.ts`), and only writes a local row (status `Pending`, Meta's id) once Meta actually accepts it — a rejection surfaces Meta's `error`/`error_user_msg` per-field and writes nothing. UI rebuilt as `TemplateCreateDialog` (+ `template-header-fields.tsx` / `template-buttons-editor.tsx` / `template-whatsapp-preview.tsx`, split to stay under the ~400-line guideline): category Marketing/Utility, language en/ta, header none/text/image (image via Meta's Resumable Upload API, needs `META_APP_ID` — now set in `.env.local`), live WhatsApp-style preview, and a separate "Save as draft (not sent to Meta)" button so a draft can never look like it was actually submitted. `sync/route.ts` now also pulls `rejected_reason` from Meta on refresh. Also fixed in passing: the `public-assets/templates/shopping.jpeg` sample header image the "Create standard templates" button depends on had never actually been uploaded to Storage (`scripts/upload-template-assets.ts` existed but was never run) — run now, confirmed reachable.
-- **Two `whatsapp_accounts.status` case-sensitivity bugs fixed** (2026-12-13) — the manual-connect path writes lowercase `'connected'`, `connect-number.ts` writes Meta's raw status verbatim (`'CONNECTED'`); the inbox "not connected" banner and the onboarding checklist's `numberConnected` flag each only matched one casing. Fixed via a shared `isConnectedStatus()` helper in `account-resolver.ts` (also fixed the banner to scope by the caller's own business, not just `is_default`). Not committed.
-- **Mobile readiness + PWA (task #13), completed 2026-12-15/16** — audited all 7 named screens at 375px (login, inbox, broadcasts, templates, redeem, contacts import, reports); most were already responsive (shared `Table` primitive has built-in `overflow-x-auto`, dialogs already cap at `calc(100%-2rem)`, redeem page already "mobile-first" with 40-48px targets, grids already `grid-cols-1` base). Concrete fixes applied: inbox message-hover toolbar (React/Reply/Copy 20px → 40px on mobile, `message-actions.tsx`), inbox composer Send/Send-template buttons (36px → 40px, `message-composer.tsx`), inbox header back/refresh buttons (36px/28px → 40px on mobile, `message-thread.tsx`), broadcast-detail back-arrow + templates-list delete button (shadcn `size="icon"` default 32px → 40px on mobile, both components), contacts-import CSV preview table (`overflow-hidden` was silently clipping columns at narrow widths instead of scrolling — changed to `overflow-x-auto` + `min-w-[480px]`). Inbox's list↔conversation full-screen toggle with back button and keyboard-safe sticky composer were already implemented pre-existing code, not new. PWA: `src/app/manifest.ts` (name/short_name "Watnest", `start_url /inbox`, standalone, icons from the existing Watnest logo via `sips`-generated `icon-192.png`/`icon-512.png`/`apple-touch-icon.png`), `appleWebApp`/`formatDetection` meta added to `layout.tsx`, and `public/sw.js` + `ServiceWorkerRegister` component registered in `layout.tsx` — network-only for `/api/*`/`/auth/*`, caches only content-hashed `/_next/static/*`, no offline page (left out per spec, explicitly optional). Build/typecheck/lint clean, full suite 916/916 passing. **Not committed** — nothing in this entry has been committed or pushed.
+- **Prod deploy kit + ops kit** — `docs/DEPLOY_VPS.md`, `docs/OPS_SETUP.md`,
+  `scripts/ops/{backup-db,healthcheck,restore-test,setup-cron}.sh`,
+  `deploy/update.sh`, `deploy/ecosystem.config.js` (PM2: `watnest-app`,
+  `watnest-worker`).
+- **SMTP + email templates** — real SMTP for Supabase Auth emails
+  (was rate-limited built-in mailer); invite/reset-password templates
+  fixed (logo, `{{ .SiteURL }}/auth/confirm?token_hash=...` instead of
+  `{{ .ConfirmationURL }}` to avoid the PKCE-cookie/redirect-allow-list
+  issue on cross-device opens).
+- **Template status webhook** — `message_template_status_update` /
+  `message_template_quality_update` handled.
+- **Quick fixes** — `tsx` runner, `scripts/check-env.ts`, legacy
+  `whatsapp_config` tab gated behind `LEGACY_WHATSAPP_CONFIG`, signup
+  gate, `npm audit` runtime fixes, `deploy/update.sh`.
+- **Opt-in QR** now reads `whatsapp_accounts` (was reading the legacy
+  single-config table).
+- **ADMIN_CLIENT_MANAGEMENT_P0** (Parts A–H, spec in
+  `ADMIN_CLIENT_MANAGEMENT_P0.md`): business lifecycle (trial/active/
+  suspended/archived), team management (remove/role-change/resend-
+  invite/revoke, last-owner guard), plans (broadcast/smart/business/pro,
+  `plan_overrides`, enforcement) + Settings→Plan, Sentry + `app_errors`
+  + Admin→Errors page, audit log coverage + admin dashboard, read-only
+  "Open as support" view + debug panel, new-client wizard + onboarding
+  checklist + first-login welcome screen + copy-paste WhatsApp share
+  message.
+- **Share-with-client onboarding message fixed** — correct wording,
+  varies by `connection_type`, Copy + "Open in WhatsApp" actions.
+- **Invite link → set-password flow fixed** — `/auth/confirm` and
+  `/auth/callback` no longer redirect to the proxy's internal origin;
+  clear message on `/login` for an already-used invite/reset link.
+- **Platform-admin delete business + edit member** added to admin UI.
+- Full product build-out through Phase 1 multi-business (see git log
+  `352df45`..`969bfab` and prior — T1–T9 single-number pilot, M1-0…M1-8
+  multi-business/tenant-scoping, catalog demo flow, guided prospect
+  flow, production number cutover, mobile/PWA readiness). Not re-listed
+  here in full; `git log --oneline` is authoritative for history.
 
-### P0 admin/client management (Parts A–H, this doc's own spec: `ADMIN_CLIENT_MANAGEMENT_P0.md`)
-| Part | What | Evidence |
-|---|---|---|
-| A | Audit of existing admin/client surfaces — approved before build started | (report only) |
-| B | Business lifecycle: trial/active/suspended/archived (replaces `paused`), suspend blocks writes but keeps webhook+STOP working, archive hides from the default list without deleting data | migration 049, `56a22bf` |
-| C | Team management: remove/role-change/resend-invite/revoke, last-owner guard | `0b59d92` |
-| D | Plans renamed broadcast/smart/business/pro with real ₹ pricing + limits, `plan_overrides`, enforcement (seats, contacts) | migrations 050–052, `8cebab1` |
-| E | Error tracking: Sentry (no-op unless `SENTRY_DSN` set) + `app_errors` table + Admin→Errors page + owner-facing error banner | migration 053, `d71175d` |
-| F | Audit log extended (not duplicated) with 9 new log points (login, team changes, broadcast lifecycle, template submitted, WhatsApp connected); platform-admin home dashboard (`/admin`); owner Settings→Activity | migrations 055, `b699719` |
-| G | "Open as support (read-only)" — a dedicated read-only summary view, not the live owner pages with extra permissions, so an admin can never accidentally write on a client's behalf; auto-expires after 30 min; debug panel (webhook events, send failures, WhatsApp health check, re-subscribe) | migration 054, `8bcf87b` |
-| H | Admin "New client" dialog gets industry/language/billing/setup-fee/connection-type fields + a copy-paste WhatsApp onboarding message (EN+TA); onboarding checklist rewritten to the spec's 8 items with admin manual-override for the one item (payment method in Meta) nothing can auto-detect; first-login welcome screen | migration 056, `b3288f0` |
+## Known issue (context only — don't fix blindly)
 
-Known gaps (by design, not oversight): no real "WhatsApp disconnected" signal (only a send-failure proxy); no payment-method banner (Phase 0 has no billing concept at all); "settings changed" isn't a logged audit action beyond the admin-side fields already covered; `docs/ADMIN_GUIDE.md` now exists (`95580ee`) covering all of the above for the ops side.
+Test number **+91 89256 57072** (WABA `1030157753491654`, phone id
+`1162336830290815`, created earlier through a separate "WACRM" dev
+Meta app, not the production "Watnest" app):
+- only Watnest is subscribed to it, and `webhook_configuration` points
+  to our URL;
+- outbound/delivery works (double tick), but **no inbound webhooks
+  arrive at all** — nothing in Nginx/app logs;
+- its templates are stuck `PENDING`.
 
-## Migrations
-Applied through **042** (`042_message_templates_meta_fields.sql` — `meta_template_id`, `rejection_reason` on `message_templates`; applied manually via the Supabase SQL Editor 2026-12-13, confirmed present). 42 migration files total, run via the Supabase SQL Editor in numeric order per `supabase/bootstrap.md` (no CLI/migration-runner yet — this agent has no way to run raw DDL against the live DB either, only the user can via the SQL Editor).
+Treat as a Meta-side issue tied to this legacy dev WABA, not a bug in
+our code. Real clients are tested with a fresh number and work fine.
+A second real client's WABA is also not receiving webhooks — suspected
+wrong Meta App's `META_APP_SECRET` assigned; under separate
+investigation, don't conflate with the above.
 
-**043–056 are written and committed but not yet applied** (the admin/client management work above, plus earlier session work) — by your own choice: you're applying migrations against the live DB yourself. Run them in order via the Supabase SQL Editor before any of Parts B–H's features will actually work against real data.
+## Open items (in this order unless told otherwise)
 
-## Pending (priority order)
+- [ ] **1. Webhook diagnostics** (in progress)
+  - [ ] Log invalid-signature hits to `app_errors`: include `entry[0].id`
+        + hint "signed by a different Meta app"; rate-limited, no
+        payload body logged.
+  - [ ] Admin debug panel additions:
+    - [ ] "Check subscribed apps" — `GET /{waba}/subscribed_apps`,
+          warn if any app other than `META_APP_ID` is subscribed.
+    - [ ] "Phone webhook config" — `GET /{phone_id}?fields=status,
+          platform_type,webhook_configuration`.
+    - [ ] "Last webhook received" per WhatsApp account.
+- [ ] **2. Admin "Finish setup" button** for API-only clients
+      (Admin → Business → WhatsApp), using `WHATSAPP_SYSTEM_TOKEN`
+      server-side:
+  - [ ] Fetch phone status.
+  - [ ] Register if not registered (admin enters a 6-digit PIN, stored
+        encrypted).
+  - [ ] `POST /{waba}/subscribed_apps`.
+  - [ ] Verify.
+  - [ ] Save the `whatsapp_accounts` row.
+  - Idempotent, audit-logged, clear errors (e.g. "system user not
+    assigned to this WABA" → show the exact fix).
+- [ ] **3. Coexistence + in-app Embedded Signup** — follow
+      `docs/phase0/COEXISTENCE_EMBEDDED_SIGNUP.md` Part 2, behind
+      `ES_ENABLED=false` until ready.
+- [ ] **4. Later**: Razorpay subscriptions (shared Razorpay account
+      with another product → filter by `notes.product='watnest'`),
+      mobile PWA polish, flow engine + industry packs
+      (`docs/phase0/INDUSTRY_FLOW_PACKS.md`).
 
-0. **Prod-readiness audit findings awaiting approval** (2026-12-14, numbered task #12) — full report already given to the user; nothing fixed yet except 2 new regression tests (webhook-signature 401 at the route/HTTP level, explicit 2-business/2-number no-cross-leak — both added to `src/app/api/whatsapp/webhook/route.test.ts`, 916/916 suite passing, not committed). Open findings still awaiting a yes/no per item:
-   - **A8**: `/api/reports/cron` (daily owner-report summaries) exists and is `CRON_SECRET`-gated, but is undocumented in README's "Background jobs" table and in `bootstrap.md`/`DEPLOY.md`'s checklist — if nobody schedules it, reports silently never fire.
-   - **A11b**: outbound bot/agent-sent interactive (button) messages in the inbox show the same "Button reply" affordance as a real inbound customer tap (`src/components/inbox/message-bubble.tsx:222-234`, not gated on `message.sender_type`) — agent-facing mislabeling, not fixed.
-   - **A1/A5**: a fresh production Supabase project needs `npx tsx scripts/upload-template-assets.ts` run once (seeds `public-assets/templates/shopping.jpeg`) or "Create standard templates" 500s immediately — not covered by any migration. Already hit and fixed once in this dev project (2026-12-13); will recur on a truly fresh prod project unless the deploy checklist calls it out.
-   - **A2**: no fresh-DB dry run (`supabase start && supabase db reset`) was possible — Docker wasn't running and the Supabase CLI isn't installed in this dev environment. Recommend running this once before go-live.
-   - Everything else in the 12-item audit (A3/A4/A6/A7/A9/A10/A12, plus B1/B2) passed clean — see the full table delivered in-session 2026-12-14 if needed again; not worth re-deriving from scratch, re-run the same checks instead.
-1. **Unresolved: reset test contact's "Hi" skips the guided flow and jumps to the catalog intro** (surfaced 2026-12-13 while cleaning test state for the Tech Provider approval video). `leads.capture_step` was confirmed `awaiting_language` both before and after sending "Hi"; ruled out a stale active `flow_runs` row, the catalog's own `MENU_KEYWORD_RE` false-matching "Hi", `handleProspectFreeText` intercepting, and `isDemoBusiness` resolving false — none explain it. Diagnostic session was interrupted by a topic change before a live "Hi" could be watched end-to-end; needs a fresh repro with the webhook/DB watched in real time.
-1. **Catalog for every business + catalog management UI** — the catalog flow is gated to the single Watnest Demo business (`isDemoBusiness()`) for tonight's pitch. Needs: (a) a per-business enable flag instead of the hardcoded demo-business gate, (b) the Settings → Catalog management UI from `DEMO_CATALOG_FLOW.md` section 5 (product/category list, add/edit form with image upload, active toggle, sort) — not built, section 5 was explicitly out of scope for the first pass.
-2. ~~**Deploy**~~ — stale: Watnest is already live on a self-hosted VPS (`watnest.homebutton.tech`, PM2-managed) per `docs/DEPLOY_VPS.md`'s "Ongoing operations" section, not Vercel. Updating it is `deploy/update.sh` (git pull, npm ci, build, `pm2 reload`) — not a first-time setup. **Before the next update**: apply migrations 043–056 to the live Supabase project first (SQL Editor, in order) — two of them (049, 051) rename live `businesses.status`/`plan` values, so run the SQL and the deploy back-to-back, not days apart, to minimize the window where already-running old code sees a value it doesn't recognize.
-3. **Home Button Meta production setup** — move off the shared/demo WABA onto Home Button's own production Meta Business Manager / WABA: verified business, display name approval, production system user, billing (distinct from the demo WABA's billing-currency fix done this session, which only unblocked the *demo* number).
-4. **Subscription billing** — `businesses.plan` / `trial_ends_at` / feature gating exist (M1-5), but there's no real payment collection or invoicing wired up — plans are currently manual/trust-based.
-5. **Opt-in kit** — beyond the existing digital QR download (PNG/SVG, M1-3), a ready-to-print physical kit for shops (standee, counter card, instructions) doesn't exist yet.
-7. ~~**Monitoring**~~ — done (Part E, above): Sentry (optional, no-op unless `SENTRY_DSN` is set) + `app_errors` + Admin→Errors page + owner-facing error banner. Still no external uptime check on `/api/health` — that's the one piece left.
-8. **M1-8: explicit `business_id` everywhere** — migration 034 made `business_id NOT NULL` and dropped the fallback triggers assuming every insert path set it explicitly; the regression suite proved that wrong, so migrations 035/036 restored the triggers as a temporary safety net. `docs/Phase0/M1-8_EXPLICIT_BUSINESS_ID.md` has the full 20-item checklist (mostly service-role paths — webhook, automations, flows — that only have a `userId` in scope today). Once every row on that list sets `business_id` explicitly, write the migration that drops the trigger for real.
-9. **M2: Embedded Signup** — Embedded Signup v4 + Coexistence ("Connect WhatsApp" button for owners), replacing the current manual partner-shared WABA connection (M1-4). Blocked on homebutton.tech being approved as a Meta Tech Provider — explicitly out of scope until then.
+## Prod facts (no secrets)
+
+- Host: Hostinger VPS, Mumbai. Domain: `watnest.homebutton.tech`.
+- OS user: `watnest`, app at `/home/watnest/app`.
+- PM2 apps: `watnest-app` (`next start -p 3100`), `watnest-worker`
+  (broadcast-queue poller). `deploy/ecosystem.config.js` defines both.
+- Nginx + Let's Encrypt (certbot) in front, proxying to port 3100.
+- Deploy: push to `watnest/main` → on the VPS, `bash deploy/update.sh`
+  (git pull, `npm ci`, build, `pm2 reload`).
+- Migrations: `npx supabase db push` from the Mac (CLI pinned to
+  `2.122.1` — never upgrade it). Prod Supabase project: Mumbai region,
+  linked. Dev: Tokyo region project (`.env.local`).
+- Meta: app "Watnest" (`2957486041318142`), Verified Tech Provider;
+  platform system user "Praveen" token in `WHATSAPP_SYSTEM_TOKEN`.
+  Webhook route: `/api/whatsapp/webhook`
+  (fields: `messages`, `message_template_status_update`,
+  `message_template_quality_update`).
+- Cron jobs beyond the worker (`watnest-reports`, `watnest-automations`,
+  `watnest-flows`, `watnest-coupon-expiry`, `watnest-error-cleanup`):
+  scheduled via `scripts/ops/setup-cron.sql` / `run-setup-cron.sh`.
+- Client onboarding today (API-only): admin creates business → owner
+  invite → client completes the Meta-hosted Embedded Signup link →
+  we assign the system user to the WABA → register the number
+  (api_only) → `POST /{waba}/subscribed_apps` → Connect Number in
+  Watnest UI.
+
+## How to resume
+
+1. Read this file top to bottom.
+2. `CLAUDE.md` for working rules (never touch prod Supabase directly,
+   migration conventions, RLS pattern, test/lint/build gate before
+   commit).
+3. `src/lib/whatsapp/account-resolver.ts` (`getWhatsAppClient`) and
+   `src/lib/whatsapp/meta-api.ts` — all Graph API calls go through these.
+4. For open item 1: `src/app/api/whatsapp/webhook/route.ts` (signature
+   check + routing) and the admin debug panel component (support/debug
+   mode, Part G of `ADMIN_CLIENT_MANAGEMENT_P0.md`).
+5. `docs/ADMIN_GUIDE.md` for how the admin-facing features above are
+   meant to be used operationally.

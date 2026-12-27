@@ -10,6 +10,12 @@ interface DebugData {
   webhook_events: { id: string; type: string | null; status: string | null; error: string | null; received_at: string }[];
   send_attempts: { id: string; status: string; error_code: string | null; error_message: string | null }[];
   templates: { name: string; language: string; status: string; rejection_reason: string | null }[];
+  accounts: { id: string; display_phone: string | null; phone_number_id: string; last_webhook_at: string | null }[];
+}
+
+interface SubscribedAppsResult {
+  apps: { id: string | null; name: string | null }[];
+  warning: string | null;
 }
 
 /**
@@ -22,7 +28,9 @@ export function DebugPanel({ businessId }: { businessId: string }) {
   const [data, setData] = useState<DebugData | null>(null);
   const [checking, setChecking] = useState(false);
   const [resubscribing, setResubscribing] = useState(false);
+  const [checkingApps, setCheckingApps] = useState(false);
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
+  const [subscribedApps, setSubscribedApps] = useState<SubscribedAppsResult | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -62,6 +70,23 @@ export function DebugPanel({ businessId }: { businessId: string }) {
     }
   }
 
+  async function handleCheckSubscribedApps() {
+    setCheckingApps(true);
+    try {
+      const res = await fetch(`/api/admin/businesses/${businessId}/debug/check-subscribed-apps`, { method: 'POST' });
+      const body = await res.json();
+      if (!res.ok) {
+        toast.error(body.error ?? 'Check failed');
+        return;
+      }
+      setSubscribedApps(body);
+      if (body.warning) toast.warning(body.warning);
+      else toast.success('Only our app is subscribed');
+    } finally {
+      setCheckingApps(false);
+    }
+  }
+
   if (!data) {
     return (
       <div className="flex justify-center py-6">
@@ -81,7 +106,37 @@ export function DebugPanel({ businessId }: { businessId: string }) {
           <RefreshCw className="size-3.5" />
           {resubscribing ? 'Re-subscribing…' : 'Re-subscribe webhooks'}
         </Button>
+        <Button size="sm" variant="outline" onClick={handleCheckSubscribedApps} disabled={checkingApps}>
+          <Stethoscope className="size-3.5" />
+          {checkingApps ? 'Checking…' : 'Check subscribed apps'}
+        </Button>
       </div>
+
+      <div>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Last webhook received (per number)</h4>
+        <div className="mt-2 space-y-1">
+          {data.accounts.length === 0 && <p className="text-xs text-slate-500">No WhatsApp account connected yet.</p>}
+          {data.accounts.map((a) => (
+            <div key={a.id} className="flex items-center justify-between text-xs">
+              <span className="text-slate-300">{a.display_phone ?? a.phone_number_id}</span>
+              <span className="text-slate-400">{a.last_webhook_at ? new Date(a.last_webhook_at).toLocaleString() : 'never'}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {subscribedApps && (
+        <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
+          {subscribedApps.warning && <p className="mb-2 text-amber-400">{subscribedApps.warning}</p>}
+          {subscribedApps.apps.length === 0 && <p className="text-slate-500">No app subscribed.</p>}
+          {subscribedApps.apps.map((a) => (
+            <div key={a.id ?? a.name} className="flex items-center justify-between">
+              <span>{a.name ?? '—'}</span>
+              <span className="font-mono text-slate-500">{a.id ?? '—'}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {health && (
         <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-300">
