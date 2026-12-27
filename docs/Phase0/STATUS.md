@@ -11,8 +11,11 @@ broadcasts, templates, contacts, reports, admin/client management,
 plans) is built and deployed. Admin onboarding today is API-only
 (no in-app Embedded Signup yet). Open items 1 (webhook diagnostics)
 and 2 ("Finish setup" for API-only clients) are both built, migration
-057 applied, and `5a8c5a8` deployed to prod (2026-12-27). Current
-focus: open item 3, in-app Embedded Signup + Coexistence.
+057 applied, and `5a8c5a8` deployed to prod (2026-12-27). Open item 3
+(Coexistence + in-app Embedded Signup) is now built behind
+`ES_ENABLED=false`/`NEXT_PUBLIC_ES_ENABLED=false` (both unset = off),
+pending migration 058 apply + Meta dashboard config (Part 1 of
+`docs/Phase0/COEXISTENCE_EMBEDDED_SIGNUP.md`) before flipping on.
 
 ## Done (recent → older)
 
@@ -96,9 +99,49 @@ investigation, don't conflate with the above.
       (`connect-number-panel.tsx`), which already lived on the admin
       business page and now reads "Finish setup" for
       `connection_type === 'api_only'` businesses (migration 056).
-- [ ] **3. Coexistence + in-app Embedded Signup** — follow
-      `docs/phase0/COEXISTENCE_EMBEDDED_SIGNUP.md` Part 2, behind
-      `ES_ENABLED=false` until ready.
+- [x] **3. Coexistence + in-app Embedded Signup** — built behind
+      `ES_ENABLED`/`NEXT_PUBLIC_ES_ENABLED` (both default off). Spec +
+      "Corrections" section (checked against Meta's current docs and
+      this codebase before building): `docs/Phase0/COEXISTENCE_EMBEDDED_SIGNUP.md`.
+      **Not yet live** — needs, in order: (a) migration 058 applied to
+      dev then prod, (b) Meta dashboard config_id set up (spec Part 1),
+      (c) `ES_ENABLED`/`NEXT_PUBLIC_ES_ENABLED`/`NEXT_PUBLIC_META_APP_ID`/
+      `NEXT_PUBLIC_META_ES_CONFIG_ID` set, (d) a real end-to-end test per
+      the spec's Part 3 test plan. `npm run test:regression`'s A9/A10
+      currently fail against the dev Supabase project for exactly reason
+      (a) — `getWhatsAppClient`'s SELECT now references
+      `onboarding_type`/`link_status`, which don't exist there until 058
+      is pushed; expected until then, not a code bug.
+  - Migration `058_coexistence_embedded_signup.sql`: `whatsapp_accounts.
+    link_status/disconnected_reason/disconnected_at/connected_at/
+    history_sync_status/contacts_sync_status` (deliberately NOT a new
+    `connection_type`/`business_token_enc`/`pin_enc` — reuses
+    `onboarding_type`/`access_token_encrypted`/`register_pin_encrypted`,
+    see the spec's corrections), `businesses.mode`, `messages.source`,
+    `insert_synced_message()` RPC, `broadcast_recipients` gains
+    `'blocked_payment'`.
+  - `src/lib/whatsapp/embedded-signup.ts` + `/api/whatsapp/embedded-signup`
+    route: exchange code → verify ownership → reject cross-business →
+    subscribe → register (api_only only) → request contacts+history
+    sync (coexistence only) → upsert. Reuses `connect-number.ts`'s
+    `randomSixDigitPin`.
+  - `src/lib/whatsapp/coexistence-webhook.ts`: `account_update`
+    (PARTNER_REMOVED/ACCOUNT_OFFBOARDED/ACCOUNT_RECONNECTED →
+    `link_status`, routes by `waba_info.waba_id` else `entry.id` — these
+    events never carry a phone number), `smb_message_echoes`, `history`
+    (chunked, `phase`/`progress`), `smb_app_state_sync` (contact add
+    only — remove is a deliberate no-op). Wired into the webhook route's
+    existing dispatch.
+  - `account-resolver.ts`'s `WhatsAppClient` gained `onboardingType`/
+    `linkStatus`; `broadcasts/worker.ts` clamps a coexistence account to
+    `COEX_MPS` (default/max 20, Meta's own documented cap), maps error
+    131042 → `blocked_payment`, and skips the Meta call entirely when
+    `link_status='disconnected'`.
+  - `components/settings/embedded-signup-panel.tsx` (FB SDK v4 login,
+    gated by `NEXT_PUBLIC_ES_ENABLED`), shown above the existing manual
+    Connect Number panel in Settings.
+  - CLAUDE.md updated: Coexistence/Embedded Signup moved from "out of
+    scope" to its own in-scope section.
 - [ ] **4. Later**: Razorpay subscriptions (shared Razorpay account
       with another product → filter by `notes.product='watnest'`),
       mobile PWA polish, flow engine + industry packs
@@ -117,11 +160,16 @@ investigation, don't conflate with the above.
   `2.122.1` — never upgrade it). Prod Supabase project: Mumbai region,
   linked. Dev: Tokyo region project (`.env.local`). Latest applied
   file: 057 (`057_whatsapp_accounts_last_webhook.sql`), 2026-12-27.
+  **058 (`058_coexistence_embedded_signup.sql`) is written but NOT yet
+  pushed anywhere** — do that before open item 3 can go live.
 - Meta: app "Watnest" (`2957486041318142`), Verified Tech Provider;
   platform system user "Praveen" token in `WHATSAPP_SYSTEM_TOKEN`.
   Webhook route: `/api/whatsapp/webhook`
   (fields: `messages`, `message_template_status_update`,
-  `message_template_quality_update`).
+  `message_template_quality_update`; the webhook route now also
+  handles `account_update`, `smb_message_echoes`, `history`,
+  `smb_app_state_sync` for open item 3 — subscribe to them in Meta's
+  dashboard, spec Part 1, once 058 is applied and ES_ENABLED is turned on).
 - Cron jobs beyond the worker (`watnest-reports`, `watnest-automations`,
   `watnest-flows`, `watnest-coupon-expiry`, `watnest-error-cleanup`):
   scheduled via `scripts/ops/setup-cron.sql` / `run-setup-cron.sh`.

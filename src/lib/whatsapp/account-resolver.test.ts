@@ -89,7 +89,13 @@ describe('getWhatsAppClient', () => {
     const db = fakeDb({ data: null, error: null })
 
     const client = await getWhatsAppClient(db, { phoneNumberId: 'unknown' })
-    expect(client).toEqual({ phoneNumberId: 'env-pnid', wabaId: 'env-waba', token: 'env-token' })
+    expect(client).toEqual({
+      phoneNumberId: 'env-pnid',
+      wabaId: 'env-waba',
+      token: 'env-token',
+      onboardingType: null,
+      linkStatus: 'linked',
+    })
   })
 
   it('never logs or returns the token outside the returned object', async () => {

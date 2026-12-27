@@ -16,6 +16,15 @@ interface WhatsAppAccountRow {
   quality_rating: string | null
   messaging_limit: string | null
   health_checked_at: string | null
+  // STATUS.md open item 3 (Coexistence + Embedded Signup): read-only
+  // here — this route never writes these, only account_update/
+  // embedded-signup.ts do.
+  onboarding_type: string | null
+  link_status: string
+  disconnected_reason: string | null
+  connected_at: string | null
+  contacts_sync_status: string
+  history_sync_status: string
 }
 
 /**
@@ -44,7 +53,8 @@ export async function GET(request: NextRequest) {
   const { data } = await db
     .from('whatsapp_accounts')
     .select(
-      'phone_number_id, waba_id, display_phone, display_name, status, name_status, quality_rating, messaging_limit, health_checked_at',
+      'phone_number_id, waba_id, display_phone, display_name, status, name_status, quality_rating, messaging_limit, health_checked_at, ' +
+        'onboarding_type, link_status, disconnected_reason, connected_at, contacts_sync_status, history_sync_status',
     )
     .eq('business_id', caller.businessId)
     .eq('is_default', true)

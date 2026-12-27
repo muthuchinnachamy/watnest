@@ -4,7 +4,18 @@
 WACRM is a WhatsApp CRM by HomeButton Technologies for small Indian shops (dress, grocery, restaurant).
 Phase 0 = pilot with ONE dress shop on a dedicated WhatsApp Cloud API number:
 simple CRM + opt-in consent + image offer broadcasts with a "Claim offer" button + claim tracking + results report.
-Out of scope for Phase 0: owner bot, POS, SMS, wallet/billing, Embedded Signup/Coexistence.
+Out of scope for Phase 0: owner bot, POS, SMS, wallet/billing.
+
+### Coexistence + in-app Embedded Signup (2026-12-27, STATUS.md open item 3)
+In-app Embedded Signup v4 (behind `ES_ENABLED`) lets an owner connect WhatsApp from
+Settings instead of the admin-run manual/API-only flow, and adds Coexistence (WhatsApp
+Business app + Cloud API sharing one number). Spec: `docs/Phase0/COEXISTENCE_EMBEDDED_SIGNUP.md`.
+`whatsapp_accounts.onboarding_type` (migration 023's pre-declared `'embedded'`/`'coexistence'`
+values) is the single source of truth for how/what a number is — never add a parallel
+`connection_type` column on `whatsapp_accounts` (that name is already `businesses.connection_type`,
+migration 056's distinct "admin's upfront intent" field). `link_status` (migration 058) is
+"is this number still linked to us", independent of `status` (Meta's raw phone-health string,
+untouched, compared via `isConnectedStatus()`).
 
 ### Phase 1 (started, migration 023): multi-business WhatsApp accounts
 `businesses` + `business_users` (a business can have multiple member users) + `whatsapp_accounts`

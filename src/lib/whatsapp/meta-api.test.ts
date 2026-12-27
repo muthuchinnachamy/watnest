@@ -7,6 +7,11 @@ import {
   sendTemplateMessage,
   uploadMedia,
   getSubscribedApps,
+  exchangeEmbeddedSignupCode,
+  getWabaPhoneNumbers,
+  requestSmbAppDataSync,
+  getMe,
+  assignSystemUserToWaba,
 } from "./meta-api";
 
 // All assertions in this file run BEFORE the network call. We stub fetch
@@ -567,5 +572,113 @@ describe("getSubscribedApps", () => {
       vi.fn(async () => new Response(JSON.stringify({ error: { message: "Invalid OAuth", code: 190 } }), { status: 401 })),
     );
     await expect(getSubscribedApps({ wabaId: "waba-1", accessToken: "bad" })).rejects.toThrow(/Invalid OAuth/);
+  });
+});
+
+// STATUS.md open item 3 — Embedded Signup v4 + Coexistence
+describe("exchangeEmbeddedSignupCode", () => {
+  const ORIGINAL_ENV = process.env;
+  beforeEach(() => {
+    process.env = { ...ORIGINAL_ENV, META_APP_ID: "app-1", META_APP_SECRET: "secret-1" };
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    process.env = ORIGINAL_ENV;
+  });
+
+  it("GETs /oauth/access_token with client_id/client_secret/code and returns the access_token", async () => {
+    let capturedUrl = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        capturedUrl = url;
+        return new Response(JSON.stringify({ access_token: "biz-token-xyz", token_type: "bearer" }), { status: 200 });
+      }),
+    );
+    const token = await exchangeEmbeddedSignupCode({ code: "auth-code-1" });
+    expect(capturedUrl).toContain("/oauth/access_token");
+    expect(capturedUrl).toContain("client_id=app-1");
+    expect(capturedUrl).toContain("code=auth-code-1");
+    expect(token).toBe("biz-token-xyz");
+  });
+
+  it("throws when META_APP_ID/META_APP_SECRET are not configured", async () => {
+    process.env.META_APP_ID = "";
+    process.env.META_APP_SECRET = "";
+    await expect(exchangeEmbeddedSignupCode({ code: "auth-code-1" })).rejects.toThrow(/not configured/);
+  });
+
+  it("throws a MetaApiError when Meta rejects the code", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: { message: "Invalid verification code format" } }), { status: 400 })),
+    );
+    await expect(exchangeEmbeddedSignupCode({ code: "bad-code" })).rejects.toThrow(/Invalid verification code/);
+  });
+});
+
+describe("getWabaPhoneNumbers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("GETs /{waba_id}/phone_numbers and returns the data array", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "pnid-1", display_phone_number: "+911234567890" }] }), { status: 200 })),
+    );
+    const numbers = await getWabaPhoneNumbers({ wabaId: "waba-1", accessToken: "biz-token" });
+    expect(numbers).toEqual([{ id: "pnid-1", display_phone_number: "+911234567890" }]);
+  });
+});
+
+describe("requestSmbAppDataSync", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("POSTs /{phone_number_id}/smb_app_data with the requested sync_type", async () => {
+    let capturedBody = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        capturedBody = String(init?.body ?? "");
+        return new Response(JSON.stringify({ messaging_product: "whatsapp", request_id: "req-1" }), { status: 200 });
+      }),
+    );
+    await requestSmbAppDataSync({ phoneNumberId: "pnid-1", accessToken: "biz-token", syncType: "history" });
+    expect(JSON.parse(capturedBody)).toEqual({ messaging_product: "whatsapp", sync_type: "history" });
+  });
+
+  it("throws a MetaApiError on failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: { message: "sync already requested" } }), { status: 400 })),
+    );
+    await expect(
+      requestSmbAppDataSync({ phoneNumberId: "pnid-1", accessToken: "biz-token", syncType: "smb_app_state_sync" }),
+    ).rejects.toThrow(/sync already requested/);
+  });
+});
+
+describe("getMe / assignSystemUserToWaba", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("getMe GETs /me and returns the id", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ id: "system-user-1" }), { status: 200 })));
+    const me = await getMe("system-token");
+    expect(me).toEqual({ id: "system-user-1" });
+  });
+
+  it("assignSystemUserToWaba POSTs /{waba_id}/assigned_users with the business's own token", async () => {
+    let capturedAuth = "";
+    let capturedBody = "";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        capturedAuth = String((init?.headers as Record<string, string>)?.Authorization ?? "");
+        capturedBody = String(init?.body ?? "");
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }),
+    );
+    await assignSystemUserToWaba({ wabaId: "waba-1", accessToken: "biz-token", systemUserId: "system-user-1", tasks: ["MANAGE"] });
+    expect(capturedAuth).toBe("Bearer biz-token");
+    expect(JSON.parse(capturedBody)).toEqual({ user: "system-user-1", tasks: JSON.stringify(["MANAGE"]) });
   });
 });

@@ -40,7 +40,9 @@ const PERMISSION_ERROR_CODES = new Set([100, 200, 10])
 export const PARTNER_SHARE_HINT =
   'Share this WhatsApp account with homebutton.tech as a partner (Full control) and assign it to our system user, then retry.'
 
-function randomSixDigitPin(): string {
+/** Exported for embedded-signup.ts's own api_only register step —
+ *  same "random PIN unless the caller supplies one" need. */
+export function randomSixDigitPin(): string {
   return String(Math.floor(100000 + Math.random() * 900000))
 }
 

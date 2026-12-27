@@ -80,6 +80,17 @@ export function checkEnv(env: NodeJS.ProcessEnv = process.env): CheckEnvSummary 
     optional(env, 'PLATFORM_ADMIN_EMAILS', (v) => (EMAIL_LIST.test(v) ? null : 'should be a comma-separated list of email addresses')),
     optional(env, 'AUTOMATION_CRON_SECRET'),
 
+    // STATUS.md open item 3 — Coexistence + in-app Embedded Signup,
+    // behind ES_ENABLED until tested in Meta's dashboard (Part 1 of
+    // docs/Phase0/COEXISTENCE_EMBEDDED_SIGNUP.md). NEXT_PUBLIC_META_APP_ID
+    // is deliberately separate from the server-only META_APP_ID — the
+    // FB JS SDK needs it client-side.
+    optional(env, 'ES_ENABLED'),
+    optional(env, 'NEXT_PUBLIC_ES_ENABLED'),
+    optional(env, 'NEXT_PUBLIC_META_APP_ID', (v) => (NUMERIC.test(v) ? null : 'should be numeric (Meta App ID)')),
+    optional(env, 'NEXT_PUBLIC_META_ES_CONFIG_ID', (v) => (NUMERIC.test(v) ? null : 'should be numeric (Embedded Signup config_id)')),
+    optional(env, 'COEX_MPS', (v) => (NUMERIC.test(v) && Number(v) >= 1 && Number(v) <= 20 ? null : 'should be a number between 1 and 20')),
+
     // Safety invariant, not a presence check — this one must be
     // ABSENT (or not "true") in production, the opposite of every
     // other entry above.

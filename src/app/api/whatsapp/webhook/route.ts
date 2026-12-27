@@ -31,6 +31,17 @@ import {
   type TemplateStatusUpdateValue,
   type TemplateQualityUpdateValue,
 } from '@/lib/whatsapp/template-status-webhook'
+import {
+  handleAccountUpdate,
+  handleSmbMessageEchoes,
+  handleHistorySync,
+  handleSmbAppStateSync,
+  type AccountUpdateValue,
+  type MessageEchoesValue,
+  type HistoryValue,
+  type SmbAppStateSyncValue,
+} from '@/lib/whatsapp/coexistence-webhook'
+import { CONTENT_TYPE_ALLOWLIST } from '@/lib/whatsapp/content-types'
 import { isDemoBusiness } from '@/lib/leads/demo-business'
 import { isLeadSourceTag, START_KEYWORD_RE, type LeadSourceTag } from '@/lib/leads/lead-capture'
 import { DEMO_KEYWORD_RE } from '@/lib/leads/lead-return'
@@ -151,7 +162,11 @@ interface WhatsAppWebhookEntry {
         errors?: unknown[]
       }>
     } & Partial<TemplateStatusUpdateValue> &
-      Partial<TemplateQualityUpdateValue>
+      Partial<TemplateQualityUpdateValue> &
+      Partial<AccountUpdateValue> &
+      Partial<MessageEchoesValue> &
+      Partial<HistoryValue> &
+      Partial<SmbAppStateSyncValue>
     field: string
   }>
 }
@@ -440,6 +455,18 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
         continue
       }
 
+      // account_update (STATUS.md open item 3, Coexistence) is also
+      // WABA-scoped — confirmed on Meta's own reference page that
+      // PARTNER_REMOVED/ACCOUNT_OFFBOARDED/ACCOUNT_RECONNECTED never
+      // carry a phone number or phone_number_id at all, only
+      // entry.id and (for PARTNER_REMOVED) value.waba_info.waba_id.
+      if (change.field === 'account_update') {
+        await handleAccountUpdate(supabaseAdmin(), entry.id, value).catch((err) =>
+          console.error('[webhook] account_update failed:', err instanceof Error ? err.message : err),
+        )
+        continue
+      }
+
       if (!value.metadata) continue
       const phoneNumberId = value.metadata.phone_number_id
       const routed = await resolveBusinessForPhoneNumber(phoneNumberId)
@@ -447,6 +474,37 @@ export async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       // 057) — fire-and-forget, any event type counts (message or
       // status), never blocks the rest of processing.
       if (routed) void touchLastWebhookAt(phoneNumberId)
+
+      // Coexistence fields (STATUS.md open item 3) — phone-scoped like
+      // messages/statuses, but with their own payload shapes (see
+      // coexistence-webhook.ts's header comment). An unrouted number
+      // just drops these silently rather than parking them in
+      // webhook_events — a Coexistence sync/echo for a number we've
+      // never connected can't be attributed to any business.
+      if (change.field === 'smb_message_echoes') {
+        if (routed) {
+          await handleSmbMessageEchoes(supabaseAdmin(), routed, value).catch((err) =>
+            console.error('[webhook] smb_message_echoes failed:', err instanceof Error ? err.message : err),
+          )
+        }
+        continue
+      }
+      if (change.field === 'history') {
+        if (routed) {
+          await handleHistorySync(supabaseAdmin(), phoneNumberId, routed, value).catch((err) =>
+            console.error('[webhook] history failed:', err instanceof Error ? err.message : err),
+          )
+        }
+        continue
+      }
+      if (change.field === 'smb_app_state_sync') {
+        if (routed) {
+          await handleSmbAppStateSync(supabaseAdmin(), phoneNumberId, routed, value).catch((err) =>
+            console.error('[webhook] smb_app_state_sync failed:', err instanceof Error ? err.message : err),
+          )
+        }
+        continue
+      }
 
       // Handle status updates
       if (value.statuses) {
@@ -810,16 +868,10 @@ async function processMessage(
   // parseMessageContent. Silence the unused-var warning:
   void mediaType
 
-  // The messages.content_type CHECK constraint (widened in migration 010
-  // to add 'interactive' for button/list taps) allows:
-  //   text, image, document, audio, video, location, template, interactive
-  // Map incoming WhatsApp types that aren't in that list to the closest
-  // allowed value so the INSERT doesn't fail with a constraint error.
-  const ALLOWED_CONTENT_TYPES = new Set([
-    'text', 'image', 'document', 'audio', 'video',
-    'location', 'template', 'interactive',
-  ])
-  const contentType = ALLOWED_CONTENT_TYPES.has(message.type)
+  // Map incoming WhatsApp types that aren't in CONTENT_TYPE_ALLOWLIST to
+  // the closest allowed value so the INSERT doesn't fail with a
+  // constraint error.
+  const contentType = CONTENT_TYPE_ALLOWLIST.has(message.type)
     ? message.type
     : message.type === 'sticker'
       ? 'image'   // stickers are images

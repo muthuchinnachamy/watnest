@@ -103,11 +103,21 @@ export interface WorkerCycleSummary {
   failed: number;
   skippedNoConsent: number;
   reaped: number;
+  /** Meta error 131042 (billing/payment-method issue, Part F point 2)
+   *  or the account's own link_status='disconnected' — distinct from
+   *  `failed` so the owner's report says "fix billing"/"reconnect",
+   *  not "try again". */
+  blockedPayment: number;
 }
 
 function emptySummary(): WorkerCycleSummary {
-  return { claimedTotal: 0, sent: 0, retried: 0, failed: 0, skippedNoConsent: 0, reaped: 0 };
+  return { claimedTotal: 0, sent: 0, retried: 0, failed: 0, skippedNoConsent: 0, reaped: 0, blockedPayment: 0 };
 }
+
+/** Meta's "Business Eligibility Payment Issue" — missing/invalid
+ *  payment method, outstanding dues, or incomplete tax info in
+ *  Business Manager. Confirmed via Meta's own error reference. */
+const PAYMENT_METHOD_ERROR_CODE = 131042;
 
 /**
  * Re-checks consent, ownership, and phone validity fresh — right
@@ -155,6 +165,20 @@ async function processClaimedRow(
     await db
       .from('broadcast_recipients')
       .update({ status: 'failed', error_message: 'WhatsApp not configured for this account' })
+      .eq('id', row.id);
+    return 'failed';
+  }
+
+  // STATUS.md open item 3, Part F point 3: a Coexistence account the
+  // client disconnected (account_update's PARTNER_REMOVED/
+  // ACCOUNT_OFFBOARDED) still resolves a client/token here — Meta's
+  // own token doesn't expire immediately — but every send would just
+  // fail downstream. Checked before the Meta call so it's reported as
+  // "reconnect your number", not a generic send failure.
+  if (client.linkStatus === 'disconnected') {
+    await db
+      .from('broadcast_recipients')
+      .update({ status: 'failed', error_message: 'WhatsApp number is disconnected — reconnect it in Settings' })
       .eq('id', row.id);
     return 'failed';
   }
@@ -222,6 +246,18 @@ async function processClaimedRow(
     lastError instanceof MetaApiError
       ? String(lastError.errorSubcode ?? lastError.code ?? '')
       : undefined;
+
+  if (lastError instanceof MetaApiError && lastError.code === PAYMENT_METHOD_ERROR_CODE) {
+    await db
+      .from('broadcast_recipients')
+      .update({
+        status: 'blocked_payment',
+        error_message: 'Billing issue on this WhatsApp Business Account — fix the payment method in Business Manager',
+        error_code: errorCode ?? null,
+      })
+      .eq('id', row.id);
+    return 'blockedPayment';
+  }
 
   if (classifyMetaError(lastError) === 'retryable' && shouldRetry(row.attempt_count)) {
     await db
@@ -402,10 +438,21 @@ export async function runWorkerCycle(
       const broadcast = broadcasts.get(broadcastId);
       if (!broadcast) continue; // FK guarantees this shouldn't happen
 
-      const rate = Math.min(20, Math.max(1, broadcast.rate_per_second || 10));
-      const minIntervalMs = 1000 / rate;
       const businessId = businessIdByUserId.get(broadcast.user_id);
       const client = businessId ? clients.get(businessId) : undefined;
+      // STATUS.md open item 3, Part F: Coexistence numbers (Business
+      // app + Cloud API sharing one number) have Meta's own fixed 20
+      // mps throughput cap. Already the same clamp this worker used
+      // for every account (Math.min(20, ...)) — a coexistence account
+      // only ever lowers it further via COEX_MPS, never raises it past
+      // 20. No separate per-phone-number token bucket: broadcasts are
+      // drained sequentially within a cycle (this same for-loop), so
+      // the existing per-broadcast nextAllowedAt clamp already bounds
+      // the combined rate on one number.
+      const coexMps = Number(process.env.COEX_MPS) || 20;
+      const metaCap = client?.onboardingType === 'coexistence' ? Math.min(20, coexMps) : 20;
+      const rate = Math.min(metaCap, Math.max(1, broadcast.rate_per_second || 10));
+      const minIntervalMs = 1000 / rate;
 
       for (const row of rows) {
         // Checked per-row, not just between claim batches — a single

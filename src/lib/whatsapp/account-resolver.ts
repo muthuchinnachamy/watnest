@@ -24,6 +24,16 @@ export interface WhatsAppClient {
   phoneNumberId: string
   wabaId: string | null
   token: string
+  /** 'coexistence' drives the broadcast worker's lower per-mps clamp
+   *  (STATUS.md open item 3, Part F) — Meta's documented 20 mps cap
+   *  for a number shared with the WhatsApp Business app. Null for the
+   *  env-fallback client (local/dev only). */
+  onboardingType: string | null
+  /** "Is this number still linked to us" (migration 058's link_status,
+   *  independent of the free-text `status` health field) — the
+   *  broadcast worker's pre-send check (Part F point 3). Defaults to
+   *  'linked' for the env-fallback client. */
+  linkStatus: string
 }
 
 interface WhatsAppAccountRow {
@@ -31,6 +41,8 @@ interface WhatsAppAccountRow {
   waba_id: string | null
   token_source: 'platform_system_user' | 'business'
   access_token_encrypted: string | null
+  onboarding_type: string | null
+  link_status: string
 }
 
 function requireEnv(name: string): string {
@@ -48,6 +60,8 @@ function envFallbackClient(): WhatsAppClient {
     phoneNumberId: requireEnv('META_PHONE_NUMBER_ID'),
     wabaId: process.env.META_WABA_ID ?? null,
     token: requireEnv('META_ACCESS_TOKEN'),
+    onboardingType: null,
+    linkStatus: 'linked',
   }
 }
 
@@ -62,7 +76,7 @@ export async function getWhatsAppClient(
 ): Promise<WhatsAppClient> {
   const query = db
     .from('whatsapp_accounts')
-    .select('phone_number_id, waba_id, token_source, access_token_encrypted')
+    .select('phone_number_id, waba_id, token_source, access_token_encrypted, onboarding_type, link_status')
 
   const { data, error } =
     'businessId' in lookup
@@ -83,7 +97,13 @@ export async function getWhatsAppClient(
       ? requireEnv('WHATSAPP_SYSTEM_TOKEN')
       : decrypt(row.access_token_encrypted!)
 
-  return { phoneNumberId: row.phone_number_id, wabaId: row.waba_id, token }
+  return {
+    phoneNumberId: row.phone_number_id,
+    wabaId: row.waba_id,
+    token,
+    onboardingType: row.onboarding_type,
+    linkStatus: row.link_status,
+  }
 }
 
 /**

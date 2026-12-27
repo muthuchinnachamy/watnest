@@ -1861,3 +1861,115 @@ describe("processWebhook — message_template_status_update / _quality_update di
     ).resolves.not.toThrow();
   });
 });
+
+// STATUS.md open item 3 — Coexistence + in-app Embedded Signup.
+// coexistence-webhook.ts's own test file covers the handlers'
+// business logic in depth (contact/conversation upsert, insert_synced_message
+// args, link_status writes); these are dispatch-wiring smoke tests —
+// route.ts routes each field to the right handler without throwing,
+// same convention as the template-event dispatch tests above.
+describe("processWebhook — Coexistence field dispatch (STATUS.md open item 3)", () => {
+  it("account_update (WABA-scoped, no metadata/phone_number_id) never throws", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "account_update",
+                value: { event: "PARTNER_REMOVED", waba_info: { waba_id: "waba-1" } } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
+  });
+
+  it("smb_message_echoes for a routed phone_number_id never throws", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "smb_message_echoes",
+                value: {
+                  metadata: { display_phone_number: "911234567890", phone_number_id: CONFIG_ROW.phone_number_id },
+                  message_echoes: [
+                    { to: "+919876500000", id: "wamid.ECHO1", timestamp: "1700000000", type: "text", text: { body: "hi" } },
+                  ],
+                } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
+  });
+
+  it("history for a routed phone_number_id never throws", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "history",
+                value: {
+                  metadata: { display_phone_number: "911234567890", phone_number_id: CONFIG_ROW.phone_number_id },
+                  history: [{ metadata: { phase: 0, chunk_order: 0, progress: 10 }, threads: [] }],
+                } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
+  });
+
+  it("smb_app_state_sync for a routed phone_number_id never throws", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "smb_app_state_sync",
+                value: {
+                  metadata: { display_phone_number: "911234567890", phone_number_id: CONFIG_ROW.phone_number_id },
+                  state_sync: [{ type: "contact", action: "add", contact: { full_name: "Priya", phone_number: "+919876500001" } }],
+                } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
+  });
+
+  it("an unrouted phone_number_id on a coexistence field is dropped silently, not thrown", async () => {
+    await expect(
+      processWebhook({
+        entry: [
+          {
+            id: "waba-1",
+            changes: [
+              {
+                field: "smb_message_echoes",
+                value: {
+                  metadata: { display_phone_number: "unknown", phone_number_id: "unknown-pnid" },
+                  message_echoes: [{ to: "+919876500000", id: "wamid.ECHO2", timestamp: "1700000000", type: "text", text: { body: "hi" } }],
+                } as never,
+              },
+            ],
+          },
+        ],
+      }),
+    ).resolves.not.toThrow();
+  });
+});

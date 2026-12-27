@@ -213,6 +213,141 @@ export async function getSubscribedApps(args: SubscribeAppArgs): Promise<Subscri
 }
 
 // ============================================================
+// Embedded Signup v4 + Coexistence (STATUS.md open item 3,
+// docs/Phase0/COEXISTENCE_EMBEDDED_SIGNUP.md)
+// ============================================================
+
+export interface ExchangeEmbeddedSignupCodeArgs {
+  code: string
+}
+
+/**
+ * GET /oauth/access_token — exchanges the short-lived `code` FB.login
+ * returned (5-minute TTL per Meta's docs) for the business's own
+ * access token. Server-to-server only, never called from the
+ * browser. The caller must never log or return this token — it's
+ * encrypted into whatsapp_accounts.access_token_encrypted
+ * (token_source='business') and nothing else.
+ */
+export async function exchangeEmbeddedSignupCode(args: ExchangeEmbeddedSignupCodeArgs): Promise<string> {
+  const { code } = args
+  const appId = process.env.META_APP_ID
+  const appSecret = process.env.META_APP_SECRET
+  if (!appId || !appSecret) {
+    throw new Error('META_APP_ID/META_APP_SECRET are not configured on the server.')
+  }
+  const url = `${META_API_BASE}/oauth/access_token?client_id=${encodeURIComponent(appId)}&client_secret=${encodeURIComponent(appSecret)}&code=${encodeURIComponent(code)}`
+  const response = await fetch(url)
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const body = (await response.json()) as { access_token?: string }
+  if (!body.access_token) {
+    throw new Error('Meta did not return an access_token for this code.')
+  }
+  return body.access_token
+}
+
+export interface WabaPhoneNumber {
+  id: string
+  display_phone_number?: string
+  verified_name?: string
+}
+
+/** GET /{waba_id}/phone_numbers — used to verify a phone_number_id
+ *  the client reported actually belongs to the waba_id they also
+ *  reported, with the just-exchanged business token (never the
+ *  platform token — ownership must be proven by the business's own
+ *  credential, not assumed). */
+export async function getWabaPhoneNumbers(args: SubscribeAppArgs): Promise<WabaPhoneNumber[]> {
+  const { wabaId, accessToken } = args
+  const response = await fetch(`${META_API_BASE}/${wabaId}/phone_numbers`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const body = (await response.json()) as { data?: WabaPhoneNumber[] }
+  return body.data ?? []
+}
+
+export type SmbAppDataSyncType = 'smb_app_state_sync' | 'history'
+
+export interface RequestSmbAppDataSyncArgs {
+  phoneNumberId: string
+  accessToken: string
+  syncType: SmbAppDataSyncType
+}
+
+/** POST /{phone_number_id}/smb_app_data — requests a one-time
+ *  contacts sync (`smb_app_state_sync`) or chat-history sync
+ *  (`history`) for a Coexistence number. Each succeeds only once per
+ *  onboarding (within 24h) — a redo needs the client to offboard and
+ *  re-run Embedded Signup. A successful response only means Meta
+ *  accepted the request; the actual data (or a decline) arrives later
+ *  by webhook. */
+export async function requestSmbAppDataSync(args: RequestSmbAppDataSyncArgs): Promise<void> {
+  const { phoneNumberId, accessToken, syncType } = args
+  const response = await fetch(`${META_API_BASE}/${phoneNumberId}/smb_app_data`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ messaging_product: 'whatsapp', sync_type: syncType }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+}
+
+/** GET /me — resolves our own platform system user's id, with its
+ *  own token (WHATSAPP_SYSTEM_TOKEN). Used only to grant that id
+ *  support-tool access on a client's WABA (assignSystemUserToWaba) —
+ *  never logged. */
+export async function getMe(accessToken: string): Promise<{ id: string }> {
+  const response = await fetch(`${META_API_BASE}/me`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  return response.json()
+}
+
+export interface AssignSystemUserToWabaArgs {
+  wabaId: string
+  /** The business's own token — granting access on a WABA requires
+   *  the grantor's own credential, not the one being granted. */
+  accessToken: string
+  systemUserId: string
+  tasks: string[]
+}
+
+/**
+ * POST /{waba_id}/assigned_users — grants our platform system user
+ * (e.g. 'MANAGE') on a client's WABA, so admin/support tools keep
+ * working even if the business's own exchanged token is later
+ * revoked. Optional, non-blocking in the embedded-signup flow: a
+ * failure here is logged and swallowed by the caller, never a reason
+ * to fail the connect.
+ */
+export async function assignSystemUserToWaba(args: AssignSystemUserToWabaArgs): Promise<void> {
+  const { wabaId, accessToken, systemUserId, tasks } = args
+  const response = await fetch(`${META_API_BASE}/${wabaId}/assigned_users`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ user: systemUserId, tasks: JSON.stringify(tasks) }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+}
+
+// ============================================================
 // Sending
 // ============================================================
 

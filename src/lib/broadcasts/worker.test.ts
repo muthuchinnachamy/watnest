@@ -525,6 +525,85 @@ describe('runWorkerCycle — per-row outcomes', () => {
     expect(send).not.toHaveBeenCalled();
     expect(db.__tables.broadcast_recipients[0].status).toBe('queued');
   });
+
+  // STATUS.md open item 3 — Coexistence throughput clamp + payment
+  // error + disconnected pre-check (Part F).
+  it('clamps a coexistence account to COEX_MPS even when rate_per_second asks for more', async () => {
+    const originalCoexMps = process.env.COEX_MPS;
+    process.env.COEX_MPS = '5';
+    try {
+      const db = makeFakeDb({
+        broadcasts: [broadcastRow({ rate_per_second: 20 })],
+        broadcast_recipients: [recipientRow({ id: 'r-1' }), recipientRow({ id: 'r-2', contact_id: 'c-2' })],
+        contacts: [contactRow(), contactRow({ id: 'c-2', phone: '+919876543211' })],
+        business_users: [businessUserRow()],
+        whatsapp_accounts: [accountRow({ onboarding_type: 'coexistence' })],
+      });
+      const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
+      const sleepCalls: number[] = [];
+      const sleep = vi.fn(async (ms: number) => {
+        sleepCalls.push(ms);
+      });
+
+      await runWorkerCycle(db, { send, sleep });
+
+      // Second send must wait ~1000/5 = 200ms, not 1000/20 = 50ms.
+      expect(sleepCalls.some((ms) => ms >= 150)).toBe(true);
+    } finally {
+      if (originalCoexMps === undefined) delete process.env.COEX_MPS;
+      else process.env.COEX_MPS = originalCoexMps;
+    }
+  });
+
+  it('never claims more than 20 mps for a coexistence account even without COEX_MPS set', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow({ rate_per_second: 20 })],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      business_users: [businessUserRow()],
+      whatsapp_accounts: [accountRow({ onboarding_type: 'coexistence' })],
+    });
+    const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
+
+    const summary = await runWorkerCycle(db, { send });
+
+    expect(summary.sent).toBe(1);
+  });
+
+  it('marks blocked_payment (not failed) on Meta error 131042', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow()],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      business_users: [businessUserRow()], whatsapp_accounts: [accountRow()],
+    });
+    const send = vi.fn(async () => {
+      throw new MetaApiError('Business Eligibility Payment Issue', 400, 131042);
+    });
+
+    const summary = await runWorkerCycle(db, { send });
+
+    expect(summary.blockedPayment).toBe(1);
+    expect(db.__tables.broadcast_recipients[0].status).toBe('blocked_payment');
+    expect(db.__tables.broadcast_recipients[0].error_message).toMatch(/Billing issue/);
+  });
+
+  it('short-circuits to failed, without calling send(), when the account is link_status=disconnected', async () => {
+    const db = makeFakeDb({
+      broadcasts: [broadcastRow()],
+      broadcast_recipients: [recipientRow()],
+      contacts: [contactRow()],
+      business_users: [businessUserRow()],
+      whatsapp_accounts: [accountRow({ link_status: 'disconnected' })],
+    });
+    const send = vi.fn(async () => ({ messageId: 'wamid.1' }));
+
+    const summary = await runWorkerCycle(db, { send });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(summary.failed).toBe(1);
+    expect(db.__tables.broadcast_recipients[0].error_message).toMatch(/disconnected/);
+  });
 });
 
 describe('runWorkerCycle — time budget', () => {

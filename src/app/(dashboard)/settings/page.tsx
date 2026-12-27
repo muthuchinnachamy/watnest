@@ -15,6 +15,7 @@ import { QrOptInPanel } from '@/components/settings/qr-optin-panel';
 import { TeamPanel } from '@/components/settings/team-panel';
 import { PlanPanel } from '@/components/settings/plan-panel';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
+import { EmbeddedSignupPanel } from '@/components/settings/embedded-signup-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
 import { ActivityPanel } from '@/components/settings/activity-panel';
 import { useBusinessRole } from '@/hooks/use-business-role';
@@ -198,9 +199,12 @@ export default function SettingsPage() {
           </TabsContent>
         )}
 
-        <TabsContent value="connect-number">
+        <TabsContent value="connect-number" className="space-y-6">
           {businessId ? (
-            <ConnectNumberPanel businessId={businessId} />
+            <>
+              {process.env.NEXT_PUBLIC_ES_ENABLED === 'true' && <EmbeddedSignupPanel businessId={businessId} />}
+              <ConnectNumberPanel businessId={businessId} />
+            </>
           ) : (
             <p className="text-sm text-slate-400 py-8 text-center">
               No business found for your account yet. Platform admins: open this
