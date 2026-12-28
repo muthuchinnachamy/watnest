@@ -21,6 +21,7 @@ import { ActivityPanel } from '@/components/settings/activity-panel';
 import { useBusinessRole } from '@/hooks/use-business-role';
 import { useAuth } from '@/hooks/use-auth';
 import { canAccessSettings } from '@/lib/business/roles';
+import { can } from '@/lib/auth/permissions';
 
 const TAB_VALUES = [
   'profile',
@@ -200,7 +201,11 @@ export default function SettingsPage() {
         )}
 
         <TabsContent value="connect-number" className="space-y-6">
-          {businessId ? (
+          {role !== null && !can(role, 'whatsapp.connect') ? (
+            <p className="text-sm text-slate-400 py-8 text-center">
+              Connecting WhatsApp is managed by the business owner.
+            </p>
+          ) : businessId ? (
             <>
               {process.env.NEXT_PUBLIC_ES_ENABLED === 'true' && <EmbeddedSignupPanel businessId={businessId} />}
               <ConnectNumberPanel businessId={businessId} />

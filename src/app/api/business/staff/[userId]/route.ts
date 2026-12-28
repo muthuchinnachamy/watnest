@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireOwnBusiness } from '@/lib/business/staff-access'
+import { requireBusinessRole } from '@/lib/business/staff-access'
 import { countOwners } from '@/lib/business/roles'
+import { can, type BusinessRole } from '@/lib/auth/permissions'
 import { writeAuditLog } from '@/lib/audit/log'
 
 const LAST_OWNER_ERROR = 'A business must always have at least one owner.'
+const MANAGER_SCOPE_ERROR = 'Managers can only manage staff members, not owners or other managers.'
 
-const roleSchema = z.object({ role: z.enum(['owner', 'staff']) })
+const roleSchema = z.object({ role: z.enum(['owner', 'manager', 'staff']) })
 
 async function requireTargetMembership(db: ReturnType<typeof supabaseAdmin>, businessId: string, userId: string) {
   const { data } = await db
@@ -16,7 +18,7 @@ async function requireTargetMembership(db: ReturnType<typeof supabaseAdmin>, bus
     .eq('business_id', businessId)
     .eq('user_id', userId)
     .maybeSingle()
-  return data as { user_id: string; role: 'owner' | 'staff' } | null
+  return data as { user_id: string; role: BusinessRole } | null
 }
 
 /**
@@ -27,8 +29,8 @@ async function requireTargetMembership(db: ReturnType<typeof supabaseAdmin>, bus
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ userId: string }> }) {
   const { userId } = await params
-  const caller = await requireOwnBusiness()
-  if (!caller) {
+  const caller = await requireBusinessRole()
+  if (!caller || !can(caller.role, 'team.manage_staff')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
@@ -44,7 +46,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
 
-  if (target.role === 'owner' && parsed.data.role === 'staff' && (await countOwners(db, caller.businessId)) <= 1) {
+  // A manager's reach is team.manage_staff only — never team.manage_all
+  // (promoting to manager/owner, or touching an existing owner/manager
+  // row) — that stays owner-only.
+  if (caller.role === 'manager' && (target.role !== 'staff' || parsed.data.role !== 'staff')) {
+    return NextResponse.json({ error: MANAGER_SCOPE_ERROR }, { status: 403 })
+  }
+
+  if (target.role === 'owner' && parsed.data.role !== 'owner' && (await countOwners(db, caller.businessId)) <= 1) {
     return NextResponse.json({ error: LAST_OWNER_ERROR }, { status: 409 })
   }
 
@@ -58,7 +67,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
   await writeAuditLog(db, {
     actorUserId: caller.userId,
     actorEmail: caller.email,
-    actorRole: 'owner',
+    actorRole: caller.role,
     action: 'member_role_changed',
     businessId: caller.businessId,
     targetType: 'business_users',
@@ -78,8 +87,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ us
  */
 export async function DELETE(_request: Request, { params }: { params: Promise<{ userId: string }> }) {
   const { userId } = await params
-  const caller = await requireOwnBusiness()
-  if (!caller) {
+  const caller = await requireBusinessRole()
+  if (!caller || !can(caller.role, 'team.manage_staff')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
@@ -87,6 +96,10 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   const target = await requireTargetMembership(db, caller.businessId, userId)
   if (!target) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+
+  if (caller.role === 'manager' && target.role !== 'staff') {
+    return NextResponse.json({ error: MANAGER_SCOPE_ERROR }, { status: 403 })
   }
 
   if (target.role === 'owner' && (await countOwners(db, caller.businessId)) <= 1) {
@@ -106,7 +119,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   await writeAuditLog(db, {
     actorUserId: caller.userId,
     actorEmail: caller.email,
-    actorRole: 'owner',
+    actorRole: caller.role,
     action: 'member_removed',
     businessId: caller.businessId,
     targetType: 'business_users',

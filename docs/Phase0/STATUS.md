@@ -19,6 +19,46 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **RBAC v2 (owner/manager/staff)** — migration `059_rbac_v2.sql` adds
+  `manager` to the role CHECKs (`business_users`, `business_invites`)
+  and `businesses.staff_see_all_chats` (default true); RLS unchanged
+  (still membership-only via `is_business_member`), role enforcement
+  moved into the app layer. Single permission matrix:
+  `src/lib/auth/permissions.ts`'s `can(role, action, options?)` —
+  owner = all; manager = all except `billing.manage`,
+  `whatsapp.connect`, `team.manage_all` (manager can add/remove staff
+  only, never touch/promote owners or managers); staff = inbox reply,
+  contacts view/write, draft broadcasts, redeem coupons, plus
+  `inbox.view_all` only when `staff_see_all_chats` is true.
+  Enforced server-side via two new helpers in `src/lib/business/
+  access.ts` (`requireBusinessRoleAccess`, `requireAction`) and
+  `staff-access.ts`'s `requireBusinessRole` — replacing the old
+  owner-only `requireBusinessAccess`/`requireOwnBusiness` calls in
+  staff/offers/reports/templates(create,create-standard,sync)/plan/
+  broadcast-send; `whatsapp.connect` routes (whatsapp-accounts,
+  connect, embedded-signup) were already owner-only and left as-is.
+  Added new API routes that didn't exist before (contacts had none):
+  `POST /api/contacts/import`, `GET /api/contacts/export`,
+  `DELETE /api/contacts/[id]` (all role-gated), plus
+  `PATCH /api/business/settings` for the `staff_see_all_chats` toggle.
+  Inbox assignment visibility (`staff_see_all_chats=false` restricts a
+  staff viewer to conversations assigned to them or unassigned) reuses
+  the existing `conversations.assigned_agent_id` column/UI (no new
+  column) — filter logic lives in `src/lib/inbox/visibility.ts`
+  (`buildAssignmentVisibilityFilter`, unit-tested), applied client-side
+  in `conversation-list.tsx`'s initial fetch; note realtime hydration
+  of a newly-arrived/updated conversation in `inbox/page.tsx` does NOT
+  re-apply this filter yet — a staff viewer with the setting off could
+  still see an unrelated conversation surface via realtime, a known gap
+  for a follow-up. Team panel (`team-panel.tsx`) updated: role
+  dropdown owner/manager/staff, invite-role selector (owner only),
+  manager's roster rows limited to staff targets with a plain badge
+  instead of a picker (manager can't promote), always-≥1-owner guard
+  widened to block demoting the last owner to manager too, and the new
+  `staff_see_all_chats` switch. `billing.manage` has no API route yet —
+  there's no business-level billing endpoint in the app today, so
+  nothing to gate; noted for whenever billing lands. Full test suite
+  (117 files / 1311 tests), lint, typecheck and build all green.
 - **Prod deploy kit + ops kit** — `docs/DEPLOY_VPS.md`, `docs/OPS_SETUP.md`,
   `scripts/ops/{backup-db,healthcheck,restore-test,setup-cron}.sh`,
   `deploy/update.sh`, `deploy/ecosystem.config.js` (PM2: `watnest-app`,

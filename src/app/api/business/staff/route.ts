@@ -2,13 +2,17 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
 import { inviteBusinessMember } from '@/lib/business/invite'
-import { requireOwnBusiness, loadPlanContext } from '@/lib/business/staff-access'
+import { requireBusinessRole, loadPlanContext } from '@/lib/business/staff-access'
+import { can } from '@/lib/auth/permissions'
 import { canInviteStaff, maxStaff } from '@/lib/plans/features'
 import { writeAuditLog } from '@/lib/audit/log'
 
 const inviteStaffSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   fullName: z.string().trim().min(1).max(200),
+  // Someone is invited as staff or manager, never directly as owner —
+  // owner is reached by promotion (PATCH .../[userId]) only.
+  role: z.enum(['manager', 'staff']).default('staff'),
 })
 
 /**
@@ -18,8 +22,8 @@ const inviteStaffSchema = z.object({
  * once the seat cap is hit.
  */
 export async function GET() {
-  const caller = await requireOwnBusiness()
-  if (!caller) {
+  const caller = await requireBusinessRole()
+  if (!caller || !can(caller.role, 'team.manage_staff')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
@@ -54,7 +58,9 @@ export async function GET() {
   }
 
   const planContext = await loadPlanContext(db, caller.businessId)
-  const staffCount = (roster ?? []).filter((r) => r.role === 'staff').length
+  // Seats beyond the owner — manager and staff both count against the
+  // plan's seat limit (STAFF_LIMIT in src/lib/plans/features.ts).
+  const staffCount = (roster ?? []).filter((r) => r.role !== 'owner').length
 
   return NextResponse.json({
     members: (roster ?? []).map((r) => ({
@@ -72,13 +78,14 @@ export async function GET() {
 }
 
 /**
- * POST /api/business/staff — owner invites a staff member. Staff get
- * role 'staff': inbox, contacts, redeem only — no settings, no
- * billing (enforced in the settings page, see canAccessSettings).
+ * POST /api/business/staff — owner or manager invites a team member
+ * as 'staff' or 'manager' (RBAC v2: src/lib/auth/permissions.ts). A
+ * manager may only invite 'staff' — never a peer manager, never an
+ * owner (that's team.manage_all, owner-only).
  */
 export async function POST(request: NextRequest) {
-  const caller = await requireOwnBusiness()
-  if (!caller) {
+  const caller = await requireBusinessRole()
+  if (!caller || !can(caller.role, 'team.manage_staff')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
@@ -88,17 +95,24 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
   }
 
+  // A manager can add staff only, never another manager (team.manage_all
+  // — promoting/inviting peers — stays owner-only).
+  if (caller.role === 'manager' && parsed.data.role !== 'staff') {
+    return NextResponse.json({ error: 'Managers can only invite staff members.' }, { status: 403 })
+  }
+
   const db = supabaseAdmin()
 
   const planContext = await loadPlanContext(db, caller.businessId)
   if (planContext.status !== 'trial' && planContext.status !== 'active') {
     return NextResponse.json({ error: 'This business is suspended. Contact Home Button to reactivate it.' }, { status: 403 })
   }
+  // Seats beyond the owner — manager and staff both count.
   const { count: staffCount } = await db
     .from('business_users')
     .select('user_id', { count: 'exact', head: true })
     .eq('business_id', caller.businessId)
-    .eq('role', 'staff')
+    .neq('role', 'owner')
   if (!canInviteStaff(planContext, staffCount ?? 0)) {
     return NextResponse.json(
       { error: `Your ${planContext.plan} plan allows ${maxStaff(planContext)} staff login(s). Upgrade to invite more.` },
@@ -132,7 +146,7 @@ export async function POST(request: NextRequest) {
     businessId: caller.businessId,
     email: parsed.data.email,
     fullName: parsed.data.fullName,
-    role: 'staff',
+    role: parsed.data.role,
     invitedBy: caller.userId,
     redirectOrigin: request.nextUrl.origin,
   })
@@ -143,11 +157,11 @@ export async function POST(request: NextRequest) {
   await writeAuditLog(db, {
     actorUserId: caller.userId,
     actorEmail: caller.email,
-    actorRole: 'owner',
+    actorRole: caller.role,
     action: 'member_invited',
     businessId: caller.businessId,
     targetType: 'business_users',
-    metadata: { email: parsed.data.email, role: 'staff' },
+    metadata: { email: parsed.data.email, role: parsed.data.role },
   })
 
   return NextResponse.json(result, { status: 201 })

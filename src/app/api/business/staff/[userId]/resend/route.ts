@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireOwnBusiness } from '@/lib/business/staff-access'
+import { requireBusinessRole } from '@/lib/business/staff-access'
+import { can } from '@/lib/auth/permissions'
 
 /**
  * POST /api/business/staff/[userId]/resend — P0 admin/client
@@ -16,8 +17,8 @@ import { requireOwnBusiness } from '@/lib/business/staff-access'
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ userId: string }> }) {
   const { userId } = await params
-  const caller = await requireOwnBusiness()
-  if (!caller) {
+  const caller = await requireBusinessRole()
+  if (!caller || !can(caller.role, 'team.manage_staff')) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 

@@ -6,6 +6,7 @@ import { __resetRateLimitForTests } from '@/lib/rate-limit';
 // be initialized yet when the factory runs.
 const state = vi.hoisted(() => ({
   user: { id: 'user-1' } as { id: string } | null,
+  role: 'owner' as 'owner' | 'manager' | 'staff',
   contacts: [] as { id: string; user_id: string; business_id: string }[],
   consentSettings: null as { send_rate_per_second: number; business_id: string } | null,
   insertedRecipients: [] as Record<string, unknown>[],
@@ -91,6 +92,10 @@ vi.mock('@/lib/supabase/server', () => ({
           : { data: { user: null }, error: { message: 'Unauthorized' } },
     },
     from: (table: string) => {
+      // RBAC v2: requireAction(...'broadcasts.send') reads the
+      // caller's role through this (user-session) client.
+      if (table === 'business_users')
+        return chainableSelect([{ business_id: 'business-1', user_id: 'user-1', role: state.role }]);
       if (table === 'whatsapp_config')
         return chainableSelect([
           { id: 'cfg-1', user_id: 'user-1', phone_number_id: 'pnid-1', access_token: 'encrypted-token' },
@@ -147,6 +152,7 @@ const FOREIGN_CONTACT = { id: '99999999-9999-4999-8999-999999999999', user_id: '
 beforeEach(() => {
   __resetRateLimitForTests();
   state.user = { id: 'user-1' };
+  state.role = 'owner';
   state.contacts = [CONTACT_A, CONTACT_B];
   state.consentSettings = null;
   state.insertedRecipients = [];
@@ -263,6 +269,18 @@ describe('POST /api/whatsapp/broadcast — T6 queue-and-return', () => {
     state.user = null;
     const res = await POST(makeRequest({ name: 'x', template_name: 'offer_template', contactIds: [CONTACT_A.id] }));
     expect(res.status).toBe(401);
+  });
+
+  it("rejects with 403 a staff caller — broadcasts.send is owner/manager only (RBAC v2)", async () => {
+    state.role = 'staff';
+    const res = await POST(makeRequest({ name: 'x', template_name: 'offer_template', contactIds: [CONTACT_A.id] }));
+    expect(res.status).toBe(403);
+  });
+
+  it('allows a manager to send a broadcast (RBAC v2)', async () => {
+    state.role = 'manager';
+    const res = await POST(makeRequest({ name: 'x', template_name: 'offer_template', contactIds: [CONTACT_A.id] }));
+    expect(res.status).toBe(202);
   });
 
   it('rejects with 400 when name is missing', async () => {

@@ -18,8 +18,10 @@ vi.mock('@/lib/supabase/server', () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: state.membership, error: null }),
+          order: () => ({
+            limit: () => ({
+              maybeSingle: async () => ({ data: state.membership, error: null }),
+            }),
           }),
         }),
       }),
@@ -76,9 +78,9 @@ describe('GET /api/business/offers', () => {
     state.consentSettingsRow = null
   })
 
-  it('403s a staff caller (no owner row)', async () => {
+  it('403s a staff caller', async () => {
     state.user = { id: 'staff-1', email: 'staff@shop.test' }
-    state.membership = null
+    state.membership = { business_id: 'biz-1', role: 'staff' }
     const { GET } = await import('./route')
     const res = await GET(makeRequest('GET'))
     expect(res.status).toBe(403)
@@ -93,6 +95,14 @@ describe('GET /api/business/offers', () => {
     const body = await res.json()
     expect(body.settings.welcomeOfferEnabled).toBe(false)
   })
+
+  it('allows a manager (RBAC v2)', async () => {
+    state.user = { id: 'manager-1', email: 'manager@shop.test' }
+    state.membership = { business_id: 'biz-1', role: 'manager' }
+    const { GET } = await import('./route')
+    const res = await GET(makeRequest('GET'))
+    expect(res.status).toBe(200)
+  })
 })
 
 describe('POST /api/business/offers', () => {
@@ -105,7 +115,7 @@ describe('POST /api/business/offers', () => {
 
   it('403s a staff caller', async () => {
     state.user = { id: 'staff-1', email: 'staff@shop.test' }
-    state.membership = null
+    state.membership = { business_id: 'biz-1', role: 'staff' }
     const { POST } = await import('./route')
     const res = await POST(makeRequest('POST', VALID_BODY))
     expect(res.status).toBe(403)

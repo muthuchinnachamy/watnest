@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { uploadMedia } from '@/lib/whatsapp/meta-api'
 import { getWhatsAppClient, getBusinessIdForUser } from '@/lib/whatsapp/account-resolver'
+import { requireAction } from '@/lib/business/access'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { isAllowedHeaderImageMime, MAX_HEADER_IMAGE_BYTES } from '@/lib/broadcasts/image-upload'
 import { BUTTON_ACTIONS } from '@/lib/broadcasts/button-actions'
@@ -68,6 +69,14 @@ export async function POST(request: Request) {
 
     if (authError || !user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    // RBAC v2: this route actually sends (queues for immediate/scheduled
+    // dispatch) — staff get 'broadcasts.create_draft' only, via the
+    // separate client-side "Save draft" write straight to `broadcasts`
+    // (no recipients queued there). 'broadcasts.send' is owner/manager.
+    if (!(await requireAction(supabase, user, 'broadcasts.send'))) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
     // Per-user broadcast-creation budget — unchanged from before.

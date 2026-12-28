@@ -12,7 +12,13 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: state.user }, error: null }) },
     from: () => ({
-      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: state.membership, error: null }) }) }) }),
+      select: () => ({
+        eq: () => ({
+          order: () => ({
+            limit: () => ({ maybeSingle: async () => ({ data: state.membership, error: null }) }),
+          }),
+        }),
+      }),
     }),
   }),
 }));
@@ -59,11 +65,21 @@ function reset() {
 describe('POST /api/business/staff/[userId]/resend', () => {
   beforeEach(reset);
 
-  it('403s a non-owner', async () => {
+  it('403s a staff member', async () => {
     state.user = { id: 'staff-1' };
+    state.membership = { business_id: 'biz-1', role: 'staff' };
     const { POST } = await import('./route');
     const res = await POST({ nextUrl: new URL('http://x') } as never, { params: Promise.resolve({ userId: 'u-1' }) });
     expect(res.status).toBe(403);
+  });
+
+  it('allows a manager to resend an invite', async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    state.pendingInvite = { id: 'inv-1', email: 'staff@example.com', full_name: 'Staff One' };
+    const { POST } = await import('./route');
+    const res = await POST({ nextUrl: new URL('http://x') } as never, { params: Promise.resolve({ userId: 'staff-1' }) });
+    expect(res.status).toBe(200);
   });
 
   it('404s when there is no pending invite for this member', async () => {

@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useBusinessRole } from "@/hooks/use-business-role";
+import { can } from "@/lib/auth/permissions";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useNewEnquiryCount } from "@/hooks/use-new-enquiry-count";
 import { useAdminErrorCount } from "@/hooks/use-admin-error-count";
@@ -99,7 +100,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           { href: "/admin/errors", label: "Errors", icon: AlertTriangle },
         ]
       : navItems
-  ).filter((item) => item.href !== "/reports" || role === "owner");
+  ).filter((item) => item.href !== "/reports" || can(role, "reports.view"));
 
   // Close the drawer when route changes — users opened it to navigate,
   // so once they pick a destination the drawer should get out of the way.

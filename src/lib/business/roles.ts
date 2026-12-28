@@ -1,15 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { can, type BusinessRole } from '@/lib/auth/permissions';
 
-export type BusinessRole = 'owner' | 'staff';
+export type { BusinessRole } from '@/lib/auth/permissions';
 
 /**
- * Staff get inbox/contacts/redeem only — no settings, no billing
- * (M1-2 spec). Owner has full access. Kept as a pure function so the
- * same rule drives both the settings page UI and any future API-side
- * check without duplicating the list of roles.
+ * Owner and manager can open Settings; staff can't (RBAC v2's
+ * `business.settings` action — src/lib/auth/permissions.ts is the
+ * single matrix). Kept as a pure function so the same rule drives
+ * both the settings page UI and any future API-side check.
  */
 export function canAccessSettings(role: BusinessRole | null | undefined): boolean {
-  return role === 'owner';
+  return can(role, 'business.settings');
 }
 
 export function isOwner(role: BusinessRole | null | undefined): boolean {

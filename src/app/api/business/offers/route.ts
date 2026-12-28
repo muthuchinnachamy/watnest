@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireBusinessAccess } from '@/lib/business/access'
+import { requireAction } from '@/lib/business/access'
 import { loadOffersSettings, saveOffersSettings, validateOffersInput, OffersValidationError, QrTagTakenError } from '@/lib/business/offers'
 import { loadPlanContext } from '@/lib/business/staff-access'
 import { canUseOffers } from '@/lib/plans/features'
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   }
 
   const requestedBusinessId = request.nextUrl.searchParams.get('businessId')
-  const caller = await requireBusinessAccess(supabase, user, requestedBusinessId)
+  const caller = await requireAction(supabase, user, 'offers.manage', requestedBusinessId)
   if (!caller) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const caller = await requireBusinessAccess(supabase, user, parsed.data.businessId ?? null)
+  const caller = await requireAction(supabase, user, 'offers.manage', parsed.data.businessId ?? null)
   if (!caller) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }

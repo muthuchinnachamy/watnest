@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-export type ActorRole = 'platform_admin' | 'owner' | 'staff' | 'system'
+export type ActorRole = 'platform_admin' | 'owner' | 'manager' | 'staff' | 'system'
 
 export interface WriteAuditLogInput {
   actorUserId: string | null

@@ -33,6 +33,7 @@ import {
   Search,
   Plus,
   Upload,
+  Download,
   MoreHorizontal,
   Pencil,
   Trash2,
@@ -45,6 +46,8 @@ import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
 import { ConsentBadge } from '@/components/contacts/consent-badge';
+import { useBusinessRole } from '@/hooks/use-business-role';
+import { can } from '@/lib/auth/permissions';
 import {
   Select,
   SelectContent,
@@ -71,6 +74,7 @@ interface ContactWithTags extends Contact {
 
 export default function ContactsPage() {
   const supabase = createClient();
+  const { role } = useBusinessRole();
 
   const [contacts, setContacts] = useState<ContactWithTags[]>([]);
   const [loading, setLoading] = useState(true);
@@ -207,13 +211,10 @@ export default function ContactsPage() {
     if (!deleteTarget) return;
     setDeleting(true);
 
-    const { error } = await supabase
-      .from('contacts')
-      .delete()
-      .eq('id', deleteTarget.id);
-
-    if (error) {
-      toast.error('Failed to delete contact');
+    const res = await fetch(`/api/contacts/${deleteTarget.id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? 'Failed to delete contact');
     } else {
       toast.success('Contact deleted');
       fetchContacts();
@@ -222,6 +223,22 @@ export default function ContactsPage() {
     setDeleting(false);
     setDeleteConfirmOpen(false);
     setDeleteTarget(null);
+  }
+
+  async function handleExport() {
+    const res = await fetch('/api/contacts/export');
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? 'Failed to export contacts');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `contacts-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -239,14 +256,26 @@ export default function ContactsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setImportOpen(true)}
-            className="border-slate-700 text-slate-300 hover:bg-slate-800"
-          >
-            <Upload className="size-4" />
-            Import
-          </Button>
+          {can(role, 'contacts.export') && (
+            <Button
+              variant="outline"
+              onClick={handleExport}
+              className="border-slate-700 text-slate-300 hover:bg-slate-800"
+            >
+              <Download className="size-4" />
+              Export
+            </Button>
+          )}
+          {can(role, 'contacts.import') && (
+            <Button
+              variant="outline"
+              onClick={() => setImportOpen(true)}
+              className="border-slate-700 text-slate-300 hover:bg-slate-800"
+            >
+              <Upload className="size-4" />
+              Import
+            </Button>
+          )}
           <Button
             onClick={openAddForm}
             className="bg-primary hover:bg-primary/90 text-primary-foreground"
@@ -426,17 +455,21 @@ export default function ContactsPage() {
                           <Pencil className="size-4" />
                           Edit
                         </DropdownMenuItem>
-                        <DropdownMenuSeparator className="bg-slate-700" />
-                        <DropdownMenuItem
-                          variant="destructive"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            confirmDelete(contact);
-                          }}
-                        >
-                          <Trash2 className="size-4" />
-                          Delete
-                        </DropdownMenuItem>
+                        {can(role, 'contacts.delete') && (
+                          <>
+                            <DropdownMenuSeparator className="bg-slate-700" />
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                confirmDelete(contact);
+                              }}
+                            >
+                              <Trash2 className="size-4" />
+                              Delete
+                            </DropdownMenuItem>
+                          </>
+                        )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>

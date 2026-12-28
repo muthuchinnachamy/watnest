@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Loader2, ShieldAlert, RefreshCw, Send, FileBarChart, Ban, RotateCcw, Archive, Trash2, Pencil } from 'lucide-react';
 import { PLANS, STAFF_LIMIT, type Plan } from '@/lib/plans/features';
+import type { BusinessRole } from '@/lib/auth/permissions';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
@@ -28,7 +29,7 @@ import { DebugPanel } from '@/components/admin/debug-panel';
 
 interface Member {
   user_id: string;
-  role: 'owner' | 'staff';
+  role: BusinessRole;
   full_name: string | null;
   email: string | null;
   created_at: string;

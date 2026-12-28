@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   user: null as { id: string } | null,
   membership: null as { business_id: string; role: string } | null,
-  target: null as { user_id: string; role: 'owner' | 'staff' } | null,
+  target: null as { user_id: string; role: 'owner' | 'manager' | 'staff' } | null,
   ownerCount: 1,
   updateCalls: [] as Array<Record<string, unknown>>,
   deleteCalls: [] as Array<{ table: string }>,
@@ -14,7 +14,13 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => ({
     auth: { getUser: async () => ({ data: { user: state.user }, error: null }) },
     from: () => ({
-      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: state.membership, error: null }) }) }) }),
+      select: () => ({
+        eq: () => ({
+          order: () => ({
+            limit: () => ({ maybeSingle: async () => ({ data: state.membership, error: null }) }),
+          }),
+        }),
+      }),
     }),
   }),
 }));
@@ -75,8 +81,9 @@ function req(method: string, body?: unknown) {
 describe('PATCH /api/business/staff/[userId]', () => {
   beforeEach(reset);
 
-  it('403s a non-owner', async () => {
+  it('403s a staff member', async () => {
     state.user = { id: 'staff-1' };
+    state.membership = { business_id: 'biz-1', role: 'staff' };
     const { PATCH } = await import('./route');
     const res = await PATCH(req('PATCH', { role: 'staff' }), { params: Promise.resolve({ userId: 'u-1' }) });
     expect(res.status).toBe(403);
@@ -86,8 +93,28 @@ describe('PATCH /api/business/staff/[userId]', () => {
     state.user = { id: 'owner-1' };
     state.membership = { business_id: 'biz-1', role: 'owner' };
     const { PATCH } = await import('./route');
-    const res = await PATCH(req('PATCH', { role: 'manager' }), { params: Promise.resolve({ userId: 'u-1' }) });
+    const res = await PATCH(req('PATCH', { role: 'superadmin' }), { params: Promise.resolve({ userId: 'u-1' }) });
     expect(res.status).toBe(400);
+  });
+
+  it('403s a manager trying to promote a staff member to manager', async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    state.target = { user_id: 'staff-1', role: 'staff' };
+    const { PATCH } = await import('./route');
+    const res = await PATCH(req('PATCH', { role: 'manager' }), { params: Promise.resolve({ userId: 'staff-1' }) });
+    expect(res.status).toBe(403);
+    expect(state.updateCalls).toHaveLength(0);
+  });
+
+  it("403s a manager trying to change an owner's role", async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    state.target = { user_id: 'owner-1', role: 'owner' };
+    const { PATCH } = await import('./route');
+    const res = await PATCH(req('PATCH', { role: 'staff' }), { params: Promise.resolve({ userId: 'owner-1' }) });
+    expect(res.status).toBe(403);
+    expect(state.updateCalls).toHaveLength(0);
   });
 
   it('404s a target not in the roster', async () => {
@@ -135,11 +162,32 @@ describe('PATCH /api/business/staff/[userId]', () => {
 describe('DELETE /api/business/staff/[userId]', () => {
   beforeEach(reset);
 
-  it('403s a non-owner', async () => {
+  it('403s a staff member', async () => {
     state.user = { id: 'staff-1' };
+    state.membership = { business_id: 'biz-1', role: 'staff' };
     const { DELETE } = await import('./route');
     const res = await DELETE(req('DELETE'), { params: Promise.resolve({ userId: 'u-1' }) });
     expect(res.status).toBe(403);
+  });
+
+  it('403s a manager trying to remove another manager', async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    state.target = { user_id: 'manager-2', role: 'manager' };
+    const { DELETE } = await import('./route');
+    const res = await DELETE(req('DELETE'), { params: Promise.resolve({ userId: 'manager-2' }) });
+    expect(res.status).toBe(403);
+    expect(state.deleteCalls).toHaveLength(0);
+  });
+
+  it('allows a manager to remove a staff member', async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    state.target = { user_id: 'staff-1', role: 'staff' };
+    const { DELETE } = await import('./route');
+    const res = await DELETE(req('DELETE'), { params: Promise.resolve({ userId: 'staff-1' }) });
+    expect(res.status).toBe(200);
+    expect(state.deleteCalls).toHaveLength(1);
   });
 
   it('404s a target not in the roster', async () => {

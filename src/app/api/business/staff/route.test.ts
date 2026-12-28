@@ -24,8 +24,10 @@ vi.mock('@/lib/supabase/server', () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          eq: () => ({
-            maybeSingle: async () => ({ data: state.membership, error: null }),
+          order: () => ({
+            limit: () => ({
+              maybeSingle: async () => ({ data: state.membership, error: null }),
+            }),
           }),
         }),
       }),
@@ -47,11 +49,17 @@ vi.mock('@/lib/business/invite', () => ({
 function businessUsersEqChain() {
   return {
     eq: async () => ({ count: state.staffCount, error: null }),
+    // Serves two different real queries: POST's seat-count
+    // `.eq('business_id',x).neq('role','owner')` (awaited directly —
+    // the `then` below) and the "elsewhere" check's
+    // `.eq('user_id',x).neq('business_id',y).maybeSingle()`.
     neq: () => ({
       maybeSingle: async () => ({
         data: state.elsewhereBusinessId ? { business_id: state.elsewhereBusinessId } : null,
         error: null,
       }),
+      then: (resolve: (v: { count: number; error: null }) => void) =>
+        resolve({ count: state.staffCount, error: null }),
     }),
     then: (resolve: (v: { data: typeof state.roster; error: null }) => void) =>
       resolve({ data: state.roster, error: null }),
@@ -116,11 +124,33 @@ describe('POST /api/business/staff', () => {
 
   it('403s a staff member trying to invite another staff member', async () => {
     state.user = { id: 'staff-1' };
-    state.membership = null; // the owner-role lookup finds no row for a staff caller
+    state.membership = { business_id: 'biz-1', role: 'staff' };
     const { POST } = await import('./route');
     const res = await POST(
       new Request('http://x', { method: 'POST', body: JSON.stringify({ email: 'a@b.com', fullName: 'A' }) }) as never,
     );
+    expect(res.status).toBe(403);
+  });
+
+  it('allows a manager to invite a staff member', async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    const { POST } = await import('./route');
+    const res = await POST({
+      json: async () => ({ email: 'a@b.com', fullName: 'A', role: 'staff' }),
+      nextUrl: new URL('http://x'),
+    } as never);
+    expect(res.status).toBe(201);
+  });
+
+  it("403s a manager trying to invite another manager", async () => {
+    state.user = { id: 'manager-1' };
+    state.membership = { business_id: 'biz-1', role: 'manager' };
+    const { POST } = await import('./route');
+    const res = await POST({
+      json: async () => ({ email: 'a@b.com', fullName: 'A', role: 'manager' }),
+      nextUrl: new URL('http://x'),
+    } as never);
     expect(res.status).toBe(403);
   });
 
@@ -219,9 +249,9 @@ describe('GET /api/business/staff', () => {
     state.elsewhereBusinessId = null;
   });
 
-  it('403s a non-owner', async () => {
+  it('403s a staff member', async () => {
     state.user = { id: 'staff-1' };
-    state.membership = null;
+    state.membership = { business_id: 'biz-1', role: 'staff' };
     const { GET } = await import('./route');
     const res = await GET();
     expect(res.status).toBe(403);

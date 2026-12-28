@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
 function chainable(result: unknown): Record<string, unknown> {
   const obj: Record<string, unknown> = {
     eq: () => obj,
+    order: () => obj,
+    limit: () => obj,
     maybeSingle: async () => result,
   }
   return obj
@@ -104,12 +106,24 @@ describe('POST /api/whatsapp/templates/create', () => {
     expect(res.status).toBe(401)
   })
 
-  it('403s a staff caller (not an owner, not a platform admin)', async () => {
+  it('403s a staff caller', async () => {
     state.user = { id: 'staff-1', email: 'staff@shop.test' }
-    state.membership = null
+    state.membership = { business_id: 'biz-1', role: 'staff' }
     const { POST } = await import('./route')
     const res = await POST(postRequest(validBody()))
     expect(res.status).toBe(403)
+  })
+
+  it('allows a manager (RBAC v2)', async () => {
+    state.user = { id: 'manager-1', email: 'manager@shop.test' }
+    state.membership = { business_id: 'biz-1', role: 'manager' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ id: 'tpl-99', status: 'PENDING' }) }) as unknown as Response),
+    )
+    const { POST } = await import('./route')
+    const res = await POST(postRequest(validBody()))
+    expect(res.status).toBe(200)
   })
 
   it('normalises the name and saves the template as Pending with Meta\'s id on success', async () => {

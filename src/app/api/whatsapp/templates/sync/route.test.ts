@@ -7,12 +7,15 @@ const state = vi.hoisted(() => ({
   existingTemplateId: null as string | null,
 }))
 
-// requireBusinessAccess's two queries chain a different number of
-// .eq() calls depending on the path (own-business: 2, businessId
-// provided: 3) — a recursive chainable handles either depth.
+// requireBusinessRoleAccess's two queries chain a different shape
+// depending on the path (own-business: .eq().order().limit(),
+// businessId provided: .eq().eq()) — a recursive chainable handles
+// either depth.
 function chainable(result: unknown): Record<string, unknown> {
   const obj: Record<string, unknown> = {
     eq: () => obj,
+    order: () => obj,
+    limit: () => obj,
     maybeSingle: async () => result,
   }
   return obj
@@ -94,12 +97,20 @@ describe('POST /api/whatsapp/templates/sync', () => {
     expect(res.status).toBe(401)
   })
 
-  it('403s a staff caller (not an owner, not a platform admin)', async () => {
+  it('403s a staff caller', async () => {
     state.user = { id: 'staff-1', email: 'staff@shop.test' }
-    state.membership = null
+    state.membership = { business_id: 'biz-1', role: 'staff' }
     const { POST } = await import('./route')
     const res = await POST(postRequest({}))
     expect(res.status).toBe(403)
+  })
+
+  it('allows a manager (RBAC v2)', async () => {
+    state.user = { id: 'manager-1', email: 'manager@shop.test' }
+    state.membership = { business_id: 'biz-1', role: 'manager' }
+    const { POST } = await import('./route')
+    const res = await POST(postRequest({}))
+    expect(res.status).toBe(200)
   })
 
   it('syncs the caller\'s own business and writes rows under their own user_id + business_id', async () => {

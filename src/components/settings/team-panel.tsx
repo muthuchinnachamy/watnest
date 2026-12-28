@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Dialog,
@@ -17,26 +18,41 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
+import { useBusinessRole } from '@/hooks/use-business-role';
+import { createClient } from '@/lib/supabase/client';
+import { can, type BusinessRole } from '@/lib/auth/permissions';
 
 interface Member {
   user_id: string;
-  role: 'owner' | 'staff';
+  role: BusinessRole;
   full_name: string | null;
   email: string | null;
   created_at: string;
   invite_status: 'pending' | 'accepted' | null;
 }
 
+/** A manager's reach is 'staff' targets only — never an owner or a
+ *  peer manager (RBAC v2's team.manage_staff vs. team.manage_all). */
+function managerCanManage(target: Member): boolean {
+  return target.role === 'staff';
+}
+
 /**
- * Owner-only "invite staff" + roster panel (M1-2 item 4). Staff get
- * inbox/contacts/redeem — no settings/billing — enforced by the
- * settings page itself refusing to render for a staff viewer, not by
- * this panel (which never renders for them in the first place).
+ * Owner/manager "invite team" + roster panel (RBAC v2). Staff get
+ * neither — enforced by the settings page itself refusing to render
+ * for a staff viewer, not by this panel (which never renders for
+ * them in the first place).
  */
 export function TeamPanel() {
+  const { role: viewerRole, businessId } = useBusinessRole();
+  // team.manage_all — full roster control (any target, any role,
+  // including promoting to owner/manager) — is owner-only.
+  const isOwnerViewer = can(viewerRole, 'team.manage_all');
+
   const [members, setMembers] = useState<Member[] | null>(null);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
+  const [inviteRole, setInviteRole] = useState<'manager' | 'staff'>('staff');
   const [inviting, setInviting] = useState(false);
   const [plan, setPlan] = useState<string | null>(null);
   const [staffLimit, setStaffLimit] = useState<number | null>(null);
@@ -45,6 +61,8 @@ export function TeamPanel() {
   const [resending, setResending] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<Member | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [staffSeeAllChats, setStaffSeeAllChats] = useState(true);
+  const [savingVisibility, setSavingVisibility] = useState(false);
 
   async function fetchRoster() {
     const res = await fetch('/api/business/staff');
@@ -60,6 +78,45 @@ export function TeamPanel() {
     fetchRoster();
   }, []);
 
+  useEffect(() => {
+    if (!businessId) return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('businesses')
+        .select('staff_see_all_chats')
+        .eq('id', businessId)
+        .maybeSingle();
+      if (!cancelled && data) setStaffSeeAllChats(data.staff_see_all_chats ?? true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [businessId]);
+
+  async function handleVisibilityChange(checked: boolean) {
+    setSavingVisibility(true);
+    const previous = staffSeeAllChats;
+    setStaffSeeAllChats(checked);
+    try {
+      const res = await fetch('/api/business/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ staffSeeAllChats: checked }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error ?? 'Failed to update inbox visibility');
+        setStaffSeeAllChats(previous);
+        return;
+      }
+      toast.success(checked ? 'Staff now see every conversation' : 'Staff now see only their assigned conversations');
+    } finally {
+      setSavingVisibility(false);
+    }
+  }
+
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
     setInviting(true);
@@ -67,16 +124,17 @@ export function TeamPanel() {
       const res = await fetch('/api/business/staff', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, fullName }),
+        body: JSON.stringify({ email, fullName, role: isOwnerViewer ? inviteRole : 'staff' }),
       });
       const body = await res.json();
       if (!res.ok) {
-        toast.error(body.error ?? 'Failed to invite staff member');
+        toast.error(body.error ?? 'Failed to invite team member');
         return;
       }
       toast.success(`Invited ${email}`);
       setEmail('');
       setFullName('');
+      setInviteRole('staff');
       fetchRoster();
     } finally {
       setInviting(false);
@@ -86,7 +144,7 @@ export function TeamPanel() {
   /** P0 admin/client management Part C: 409 here means the last-owner
    *  invariant (server-side, src/lib/business/roles.ts's countOwners)
    *  rejected the change — surfaced as a toast, roster left as-is. */
-  async function handleRoleChange(member: Member, role: 'owner' | 'staff') {
+  async function handleRoleChange(member: Member, role: BusinessRole) {
     setSavingRole(member.user_id);
     try {
       const res = await fetch(`/api/business/staff/${member.user_id}`, {
@@ -144,20 +202,21 @@ export function TeamPanel() {
       <Card className="border-slate-800 bg-slate-900">
         <CardContent className="p-5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-white">Invite staff</h3>
+            <h3 className="text-sm font-semibold text-white">Invite team member</h3>
             {staffLimit !== null && (
               <Badge variant="outline" className="border-slate-700 text-slate-400 capitalize">
-                {plan} · up to {staffLimit} staff
+                {plan} · up to {staffLimit} seats
               </Badge>
             )}
           </div>
           <p className="mt-1 text-xs text-slate-400">
-            Staff can use the inbox, contacts and redeem — not settings or billing.
+            Staff get the inbox, contacts and redeem only. Managers get everything except
+            billing, connecting WhatsApp, and managing other managers/owners.
           </p>
           {!canInviteMore ? (
             <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
               <p className="text-xs text-amber-300">
-                You&apos;ve reached your {plan} plan&apos;s staff limit ({staffLimit}).
+                You&apos;ve reached your {plan} plan&apos;s seat limit ({staffLimit}).
               </p>
               <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">Upgrade</Badge>
             </div>
@@ -177,12 +236,45 @@ export function TeamPanel() {
                   required
                 />
               </div>
+              {isOwnerViewer && (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="invite-role">Role</Label>
+                  <Select value={inviteRole} onValueChange={(v) => setInviteRole(v as 'manager' | 'staff')}>
+                    <SelectTrigger id="invite-role" className="h-9 w-28 border-slate-700 bg-slate-950 text-white capitalize">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="border-slate-700 bg-slate-800">
+                      <SelectItem value="staff" className="text-white focus:bg-slate-700 focus:text-white">
+                        Staff
+                      </SelectItem>
+                      <SelectItem value="manager" className="text-white focus:bg-slate-700 focus:text-white">
+                        Manager
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <Button type="submit" disabled={inviting}>
                 <UserPlus className="size-4" />
                 {inviting ? 'Inviting…' : 'Invite'}
               </Button>
             </form>
           )}
+        </CardContent>
+      </Card>
+
+      <Card className="border-slate-800 bg-slate-900">
+        <CardContent className="p-5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Staff see every conversation</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Off: a staff member&apos;s inbox is limited to conversations assigned to them,
+                plus unassigned ones. Owners and managers always see everything.
+              </p>
+            </div>
+            <Switch checked={staffSeeAllChats} onCheckedChange={handleVisibilityChange} disabled={savingVisibility} />
+          </div>
         </CardContent>
       </Card>
 
@@ -198,6 +290,13 @@ export function TeamPanel() {
               {members.map((m) => {
                 const ownerCount = members.filter((x) => x.role === 'owner').length;
                 const isLastOwner = m.role === 'owner' && ownerCount <= 1;
+                // A manager's reach is 'staff' targets only — never an
+                // owner or a peer manager (team.manage_staff vs.
+                // team.manage_all). Also, a manager can't promote, so
+                // even a manageable (staff) row gets a plain badge
+                // instead of a role picker.
+                const canManage = isOwnerViewer ? !isLastOwner : managerCanManage(m);
+                const canPickRole = isOwnerViewer && !isLastOwner;
                 return (
                   <li key={m.user_id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                     <div>
@@ -208,24 +307,33 @@ export function TeamPanel() {
                       {m.invite_status === 'pending' && (
                         <Badge className="bg-amber-500/20 text-amber-300 border-amber-500/30">Invited</Badge>
                       )}
-                      <Select
-                        value={m.role}
-                        onValueChange={(val) => handleRoleChange(m, val as 'owner' | 'staff')}
-                        disabled={savingRole === m.user_id || isLastOwner}
-                      >
-                        <SelectTrigger className="h-8 w-24 border-slate-700 bg-slate-950 text-white capitalize">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="border-slate-700 bg-slate-800">
-                          <SelectItem value="owner" className="text-white focus:bg-slate-700 focus:text-white">
-                            Owner
-                          </SelectItem>
-                          <SelectItem value="staff" className="text-white focus:bg-slate-700 focus:text-white">
-                            Staff
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                      {m.invite_status === 'pending' && (
+                      {canPickRole ? (
+                        <Select
+                          value={m.role}
+                          onValueChange={(val) => handleRoleChange(m, val as BusinessRole)}
+                          disabled={savingRole === m.user_id}
+                        >
+                          <SelectTrigger className="h-8 w-24 border-slate-700 bg-slate-950 text-white capitalize">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="border-slate-700 bg-slate-800">
+                            <SelectItem value="owner" className="text-white focus:bg-slate-700 focus:text-white">
+                              Owner
+                            </SelectItem>
+                            <SelectItem value="manager" className="text-white focus:bg-slate-700 focus:text-white">
+                              Manager
+                            </SelectItem>
+                            <SelectItem value="staff" className="text-white focus:bg-slate-700 focus:text-white">
+                              Staff
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Badge variant="outline" className="h-8 border-slate-700 px-3 text-slate-300 capitalize">
+                          {m.role}
+                        </Badge>
+                      )}
+                      {canManage && m.invite_status === 'pending' && (
                         <Button
                           type="button"
                           variant="outline"
@@ -238,17 +346,18 @@ export function TeamPanel() {
                           <Send className="size-3.5" />
                         </Button>
                       )}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="size-8 border-red-900/50 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
-                        title={m.invite_status === 'pending' ? 'Revoke invite' : 'Remove from team'}
-                        disabled={isLastOwner}
-                        onClick={() => setRemoveTarget(m)}
-                      >
-                        <X className="size-3.5" />
-                      </Button>
+                      {canManage && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="size-8 border-red-900/50 bg-transparent text-red-400 hover:bg-red-500/10 disabled:opacity-40"
+                          title={m.invite_status === 'pending' ? 'Revoke invite' : 'Remove from team'}
+                          onClick={() => setRemoveTarget(m)}
+                        >
+                          <X className="size-3.5" />
+                        </Button>
+                      )}
                     </div>
                   </li>
                 );

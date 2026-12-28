@@ -4,6 +4,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus } from "@/types";
+import { useAuth } from "@/hooks/use-auth";
+import { useBusinessRole } from "@/hooks/use-business-role";
+import { buildAssignmentVisibilityFilter } from "@/lib/inbox/visibility";
 import { Search, ChevronDown } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { Input } from "@/components/ui/input";
@@ -53,6 +56,29 @@ export function ConversationList({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ConversationStatus | "all">("all");
   const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const { role, businessId, loading: roleLoading } = useBusinessRole();
+  // businesses.staff_see_all_chats (migration 059) — only consulted
+  // for a 'staff' viewer; defaults to true (the column's own default)
+  // until loaded, same as can()'s own default.
+  const [staffSeeAllChats, setStaffSeeAllChats] = useState(true);
+
+  useEffect(() => {
+    if (!businessId) return;
+    let cancelled = false;
+    (async () => {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from("businesses")
+        .select("staff_see_all_chats")
+        .eq("id", businessId)
+        .maybeSingle();
+      if (!cancelled && data) setStaffSeeAllChats(data.staff_see_all_chats ?? true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [businessId]);
 
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
@@ -72,14 +98,27 @@ export function ConversationList({
   });
 
   useEffect(() => {
+    // Wait for the role to resolve — a 'staff' viewer's query depends
+    // on it (RBAC v2's inbox.view_all: staff_see_all_chats=false
+    // restricts them to conversations assigned to them, or unassigned;
+    // every other role/case is unfiltered, same as before migration 059).
+    if (roleLoading) return;
+
     const supabase = createClient();
     let cancelled = false;
 
     (async () => {
-      const { data, error } = await supabase
+      let query = supabase
         .from("conversations")
         .select("*, contact:contacts(*)")
         .order("last_message_at", { ascending: false });
+
+      const visibilityFilter = buildAssignmentVisibilityFilter(role, staffSeeAllChats, user?.id);
+      if (visibilityFilter) {
+        query = query.or(visibilityFilter);
+      }
+
+      const { data, error } = await query;
 
       if (cancelled) return;
 
@@ -105,7 +144,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+  }, [resyncToken, roleLoading, role, staffSeeAllChats, user]);
 
   const filtered = useMemo(() => {
     let result = conversations;

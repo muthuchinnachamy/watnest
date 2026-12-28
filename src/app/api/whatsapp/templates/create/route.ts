@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireBusinessAccess } from '@/lib/business/access'
+import { requireAction } from '@/lib/business/access'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { createCustomTemplate, normalizeTemplateName, type CustomTemplateInput } from '@/lib/whatsapp/custom-template'
 import { writeAuditLog } from '@/lib/audit/log'
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const caller = await requireBusinessAccess(supabase, user, input.businessId ?? null)
+  const caller = await requireAction(supabase, user, 'templates.manage', input.businessId ?? null)
   if (!caller) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }

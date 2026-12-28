@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/admin/admin-client'
-import { requireBusinessAccess } from '@/lib/business/access'
+import { requireAction } from '@/lib/business/access'
 import { monthlyPeriod, weeklyPeriod, previousPeriod, type Period } from '@/lib/reports/period'
 import { getReportMetrics, getReportBroadcastRows, getOptInsDailySeries } from '@/lib/reports/metrics'
 import { compareReportMetrics } from '@/lib/reports/compare'
@@ -39,8 +39,8 @@ function resolvePeriod(range: string, now: Date, customStart: string | null, cus
 
 /**
  * GET /api/reports?businessId=&range=this_month|last_month|this_week|last_week|custom&start=&end=
- * T9 item 2's data source — owner or platform admin only (staff get
- * a 403 from requireBusinessAccess, same gate as /api/business/offers).
+ * T9 item 2's data source — owner/manager or platform admin only
+ * ('reports.view' in the RBAC v2 matrix, src/lib/auth/permissions.ts).
  */
 export async function GET(request: NextRequest) {
   const supabase = await createClient()
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
   }
 
   const requestedBusinessId = request.nextUrl.searchParams.get('businessId')
-  const caller = await requireBusinessAccess(supabase, user, requestedBusinessId)
+  const caller = await requireAction(supabase, user, 'reports.view', requestedBusinessId)
   if (!caller) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }

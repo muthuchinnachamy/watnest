@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getWhatsAppClient } from '@/lib/whatsapp/account-resolver'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { requireBusinessAccess } from '@/lib/business/access'
+import { requireAction } from '@/lib/business/access'
 import { normalizeTemplateStatus } from '@/lib/whatsapp/template-status-webhook'
 import { reportError } from '@/lib/errors/report'
 
@@ -36,7 +36,7 @@ import { reportError } from '@/lib/errors/report'
  * businessId-aware (M1-4 follow-up), same gate as create-standard:
  * optional JSON body `{ businessId }` — the caller's own business
  * when omitted (owner path), or any business for a platform admin
- * (see requireBusinessAccess). message_templates is business_id-scoped
+ * (see requireAction, 'templates.manage'). message_templates is business_id-scoped
  * (migration 033/034) — every read/write below matches on
  * caller.businessId, through the service-role client (the token
  * columns account-resolver reads are REVOKEd from the authenticated
@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
     const requestedBusinessId =
       typeof requestBody?.businessId === 'string' ? requestBody.businessId : null
 
-    const caller = await requireBusinessAccess(supabase, user, requestedBusinessId)
+    const caller = await requireAction(supabase, user, 'templates.manage', requestedBusinessId)
     if (!caller) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }

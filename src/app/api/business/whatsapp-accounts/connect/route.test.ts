@@ -59,6 +59,17 @@ describe('POST /api/business/whatsapp-accounts/connect', () => {
     expect(res.status).toBe(403)
   })
 
+  it('403s a manager — whatsapp.connect is owner-only (RBAC v2)', async () => {
+    // The mock below is a static stand-in for the real query's
+    // `.eq('role', 'owner')` filter — a manager's row never matches
+    // it, so (as for staff above) the simulated query finds nothing.
+    state.user = { id: 'manager-1', email: 'manager@shop.test' }
+    state.membership = null
+    const { POST } = await import('./route')
+    const res = await POST(postRequest({ wabaId: 'w', phoneNumberId: 'p' }))
+    expect(res.status).toBe(403)
+  })
+
   it('400s invalid input for an owner caller', async () => {
     state.user = { id: 'owner-1', email: 'owner@shop.test' }
     state.membership = { business_id: 'biz-1', role: 'owner' }

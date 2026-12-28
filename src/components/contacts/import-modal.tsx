@@ -1,9 +1,6 @@
 'use client';
 
 import { useState, useRef } from 'react';
-import { createClient } from '@/lib/supabase/client';
-import { useBusinessRole } from '@/hooks/use-business-role';
-import { normalizeToE164IN } from '@/lib/whatsapp/phone-utils';
 import { toast } from 'sonner';
 import {
   Dialog,
@@ -86,8 +83,6 @@ function parseCSV(text: string): ParsedRow[] {
 }
 
 export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps) {
-  const supabase = createClient();
-  const { businessId } = useBusinessRole();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [file, setFile] = useState<File | null>(null);
@@ -131,92 +126,17 @@ export function ImportModal({ open, onOpenChange, onImported }: ImportModalProps
     setImporting(true);
 
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-      if (!user) throw new Error('Not authenticated');
-
-      // Existing contacts for this account — used to dedupe the import
-      // against what's already in the CRM. Normalize to the same
-      // E.164 key the new rows use; an existing row whose stored
-      // phone doesn't normalize cleanly (legacy data) still gets a
-      // best-effort digits-only key so obvious dupes still match.
-      const { data: existingContacts } = await supabase
-        .from('contacts')
-        .select('phone')
-        .eq('user_id', user.id);
-
-      const existingKeys = new Set<string>();
-      for (const row of existingContacts ?? []) {
-        const key = normalizeToE164IN(row.phone) ?? row.phone.replace(/\D/g, '');
-        if (key) existingKeys.add(key);
+      const res = await fetch('/api/contacts/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows: parsedRows }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        toast.error(body.error ?? 'Failed to import contacts');
+        return;
       }
-
-      let created = 0;
-      let duplicates = 0;
-      let invalid = 0;
-      const toInsert: {
-        user_id: string;
-        business_id: string | null;
-        phone: string;
-        name: string | null;
-        email: string | null;
-        company: string | null;
-        opt_in_status: 'pending';
-        opt_in_source: 'import';
-      }[] = [];
-
-      // Dedupe both against existing contacts AND against earlier rows
-      // in this same file — a CSV with the same customer twice must
-      // only create one contact.
-      const seenInFile = new Set<string>();
-
-      for (const row of parsedRows) {
-        const normalized = normalizeToE164IN(row.phone);
-        if (!normalized) {
-          invalid++;
-          continue;
-        }
-        if (existingKeys.has(normalized) || seenInFile.has(normalized)) {
-          duplicates++;
-          continue;
-        }
-        seenInFile.add(normalized);
-        toInsert.push({
-          user_id: user.id,
-          business_id: businessId,
-          phone: normalized,
-          name: row.name || null,
-          email: row.email || null,
-          company: row.company || null,
-          opt_in_status: 'pending',
-          opt_in_source: 'import',
-        });
-      }
-
-      // Batch insert in chunks of 50
-      const chunkSize = 50;
-      for (let i = 0; i < toInsert.length; i += chunkSize) {
-        const chunk = toInsert.slice(i, i + chunkSize);
-
-        const { data, error } = await supabase.from('contacts').insert(chunk).select('id');
-
-        if (error) {
-          // Try individual inserts for this chunk so one bad row
-          // doesn't sink the rest of the batch.
-          for (const row of chunk) {
-            const { error: singleErr } = await supabase.from('contacts').insert(row);
-            if (singleErr) {
-              invalid++;
-            } else {
-              created++;
-            }
-          }
-        } else {
-          created += data?.length ?? chunk.length;
-        }
-      }
+      const { created, duplicates, invalid } = body as ImportResult;
 
       setResult({ created, duplicates, invalid });
       if (created > 0) {
