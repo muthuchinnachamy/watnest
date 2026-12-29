@@ -11,7 +11,7 @@ import {
   Check,
   User,
   Tag as TagIcon,
-  DollarSign,
+  IndianRupee,
   StickyNote,
   Plus,
 } from "lucide-react";
@@ -205,7 +205,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
           {/* Active Deals */}
           <div>
             <div className="flex items-center gap-2 px-1 text-xs font-medium uppercase tracking-wider text-slate-500">
-              <DollarSign className="h-3 w-3" />
+              <IndianRupee className="h-3 w-3" />
               Active Deals
             </div>
             <div className="mt-2 space-y-2">
@@ -222,8 +222,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                     </p>
                     <div className="mt-1 flex items-center justify-between text-xs text-slate-400">
                       <span>
-                        {deal.currency ?? "$"}
-                        {deal.value.toLocaleString()}
+                        ₹{deal.value.toLocaleString("en-IN")}
                       </span>
                       {deal.stage && (
                         <span

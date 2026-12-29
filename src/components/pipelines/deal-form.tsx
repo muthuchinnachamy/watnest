@@ -26,7 +26,7 @@ import {
   X,
   Trash2,
   MessageSquare,
-  DollarSign,
+  IndianRupee,
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -54,7 +54,6 @@ export function DealForm({
 
   const [title, setTitle] = useState("");
   const [value, setValue] = useState("");
-  const [currency, setCurrency] = useState("USD");
   const [contactId, setContactId] = useState("");
   const [stageId, setStageId] = useState("");
   const [assignedTo, setAssignedTo] = useState("");
@@ -81,7 +80,6 @@ export function DealForm({
     if (deal) {
       setTitle(deal.title);
       setValue(String(deal.value ?? ""));
-      setCurrency(deal.currency || "USD");
       // contact_id is nullable when the contact has been deleted
       // (migration 004: ON DELETE SET NULL). "" means "no selection".
       setContactId(deal.contact_id ?? "");
@@ -92,7 +90,6 @@ export function DealForm({
     } else {
       setTitle("");
       setValue("");
-      setCurrency("USD");
       setContactId("");
       setStageId(defaultStageId || stages[0]?.id || "");
       setAssignedTo("");
@@ -156,7 +153,7 @@ export function DealForm({
     const payload = {
       title: title.trim(),
       value: parseFloat(value) || 0,
-      currency,
+      currency: "INR",
       contact_id: contactId,
       pipeline_id: pipelineId,
       stage_id: stageId,
@@ -285,31 +282,17 @@ export function DealForm({
               )}
             </div>
 
-            <div className="grid grid-cols-[1fr_110px] gap-3">
-              <div className="grid gap-2">
-                <Label className="text-slate-300">Value</Label>
-                <div className="relative">
-                  <DollarSign className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                  <Input
-                    type="number"
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                    placeholder="0"
-                    className="border-slate-700 bg-slate-800 pl-7 text-white"
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2">
-                <Label className="text-slate-300">Currency</Label>
-                <select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-sm text-white outline-none focus:border-primary"
-                >
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                  <option value="GBP">GBP</option>
-                </select>
+            <div className="grid gap-2">
+              <Label className="text-slate-300">Value (₹)</Label>
+              <div className="relative">
+                <IndianRupee className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <Input
+                  type="number"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  placeholder="0"
+                  className="border-slate-700 bg-slate-800 pl-7 text-white"
+                />
               </div>
             </div>
 

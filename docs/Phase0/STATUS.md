@@ -19,6 +19,24 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Deals: INR everywhere** — dashboard's "Open deals value" stat and
+  the pipeline board/cards/analytics/contact-detail deal lists were
+  formatting in USD (`Intl.NumberFormat` hardcoded to `currency:
+  'USD'`), while reports already used ₹ — same product, two
+  currencies on screen. WACRM is India-only (E.164 +91 numbers,
+  Indian shops), so deals never actually supported billing in another
+  currency; removed the dead multi-currency selector from the deal
+  form (`deal-form.tsx` — was USD/EUR/GBP, deals are always INR now)
+  and switched every deal-value formatter to `Intl.NumberFormat
+  ('en-IN', { currency: 'INR' })` / a ₹ prefix (`dashboard/page.tsx`,
+  `pipeline-board.tsx`, `deal-card.tsx`, `pipeline-analytics.tsx`,
+  `contact-detail-view.tsx`, `contact-sidebar.tsx`). Migration
+  `060_deals_currency_inr.sql`: `deals.currency` default flipped from
+  `'USD'` to `'INR'` and backfills any existing non-INR rows (that
+  default was never an intentional user choice — nothing in the app
+  lets a shop actually charge in another currency). `deals.currency`
+  column kept (still read by the DB row/type) even though the UI no
+  longer offers a choice, in case a future need for it reappears.
 - **RBAC v2 (owner/manager/staff)** — migration `059_rbac_v2.sql` adds
   `manager` to the role CHECKs (`business_users`, `business_invites`)
   and `businesses.staff_see_all_chats` (default true); RLS unchanged
