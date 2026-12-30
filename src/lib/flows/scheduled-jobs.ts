@@ -10,7 +10,7 @@
  */
 
 import { supabaseAdmin } from "./admin-client";
-import { resumeFlowRunAfterWait } from "./engine";
+import { resumeFlowRunAfterWait } from "./wait-scheduler";
 import { engineSendTemplate } from "@/lib/automations/meta-send";
 import { isConversationWithinServiceWindow } from "./service-window";
 

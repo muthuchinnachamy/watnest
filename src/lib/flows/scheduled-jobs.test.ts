@@ -16,7 +16,7 @@ vi.mock("./admin-client", () => ({
 }));
 
 const resumeFlowRunAfterWait = vi.fn(async (..._args: unknown[]) => {});
-vi.mock("./engine", () => ({
+vi.mock("./wait-scheduler", () => ({
   resumeFlowRunAfterWait: (...args: unknown[]) => resumeFlowRunAfterWait(...args),
 }));
 

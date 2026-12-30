@@ -6,7 +6,7 @@ import {
   isSuspending,
   isTerminal,
   evaluateConditionPredicate,
-} from "./engine";
+} from "./engine-pure";
 
 describe("matchReplyId", () => {
   it("returns null for nodes without options", () => {
