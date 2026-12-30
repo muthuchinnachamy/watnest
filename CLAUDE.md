@@ -48,10 +48,10 @@ Meta Graph API is called only through src/lib/whatsapp/meta-api.ts.
 - Keep files under ~400 lines; extract components/hooks.
 - After changes run: npm run lint && npm run typecheck && npm test && npm run build.
 
-## Working rules (token budget)Read docs/phase0/FIX_BROADCAST.md and do it.
-- Current status and next tasks: docs/phase0/STATUS.md
-- Do not commit or push unless I explicitly say so.
-- Keep reports short: a table or max 15 lines. No full file dumps, no long diffs in chat.
+## Working rules (token budget)
+- Current status and next tasks: docs/Phase0/STATUS.md
+- Do not commit or push unless I explicitly say so — every time, not just once per task; a prior session's (or a saved memory's) blanket OK does not carry over.
+- Keep reports short and proportionate to the change — a compact table or short summary; no full file dumps, no long diffs in chat.
 - Read only the files needed for the task; use grep/glob first, then read the specific ranges.
 - Tests: run only the related test files (npx vitest run <path> --reporter=dot). Run the full suite once at the end; show only failures.
 - Never start the dev server or the worker inside this session; I run them in my own terminal.
