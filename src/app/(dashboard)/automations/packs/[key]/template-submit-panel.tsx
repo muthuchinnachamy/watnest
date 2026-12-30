@@ -72,12 +72,12 @@ export function TemplateSubmitPanel({ packKey, templates }: { packKey: string; t
 
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-900">
-      <div className="flex items-center justify-between border-b border-slate-800 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4">
         <div>
           <h3 className="text-sm font-semibold text-white">WhatsApp templates</h3>
           <p className="text-xs text-slate-400">Submitted to Meta for review before a flow can send them.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {failedKeys.length > 0 && (
             <Button size="sm" variant="outline" onClick={() => submit(failedKeys)} disabled={submitting}>
               <RefreshCw className="h-3.5 w-3.5" />

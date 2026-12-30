@@ -19,6 +19,32 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part D5 (375px pass)** done
+  (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not pushed).
+  Static audit (no dev server per CLAUDE.md — reasoned from the
+  Tailwind classes, not a live browser check) of every D1-D4 page for
+  375px-width breakage: grep for fixed-pixel widths, hardcoded
+  multi-column grids with no responsive prefix, and `justify-between`
+  rows with no wrap. D1-D3 were already built on the `grid-cols-1
+  sm:/lg:` and `min-w-0`+`truncate` conventions and needed no change.
+  - **One real fix**: `template-submit-panel.tsx`'s header (title +
+    "Fix and resubmit (N)"/"Submit all" buttons) was a bare
+    `justify-between` with no wrap — at 375px the two buttons and the
+    title text don't fit on one line. Added `flex-wrap` to both the
+    header row and the button group, matching the pack detail page's
+    own header, which already used this pattern.
+  - Typecheck/lint/full suite (141 files / 1515 tests)/build all
+    clean after the fix.
+  - **Known gap, explicitly not touched**: the Settings page's
+    `TabsList` (12 tabs after Part D3's new "Business" tab) has no
+    overflow handling and can overflow at 375px — but this is
+    pre-existing (11 tabs already overflowed before D3 added a
+    12th), affects every tab not just the new one, and fixing it
+    would mean changing the shared Settings page shell under time
+    pressure rather than a Part D industry-pack page. Flagged here,
+    not fixed, same as the sidebar's `pathname.startsWith` active-
+    state collision flagged in D1.
+
 - **Flow engine + industry packs — Part D4 (leads view)** done
   (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not pushed).
   New `/leads` page: a column-per-stage board for the three pack
