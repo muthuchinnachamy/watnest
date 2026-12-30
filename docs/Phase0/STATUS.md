@@ -727,6 +727,15 @@ A second real client's WABA is also not receiving webhooks — suspected
 wrong Meta App's `META_APP_SECRET` assigned; under separate
 investigation, don't conflate with the above.
 
+**Grocery pack flow** (`grocery.ts`, applied live to the HomeButton
+demo business 2026-12-30 for the demo pack-switcher) — live-tested on
+WhatsApp and it keeps re-asking "choose an option" instead of
+advancing. Not investigated yet — deliberately deferred, not fixed
+blindly. Next time: get the exact message sequence (what was
+typed/tapped, in what order) from whoever hits it again, then trace
+it through `grocery.ts`'s flow definition and `node-handlers.ts`'s
+`collect_input`/list-reply matching before changing anything.
+
 ## Open items (in this order unless told otherwise)
 
 - [x] **1. Webhook diagnostics** — built, `a6490dc`; migration 057
