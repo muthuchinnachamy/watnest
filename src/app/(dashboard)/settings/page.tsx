@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift, CreditCard, History } from 'lucide-react';
+import { Settings, MessageSquare, Tag, User, Palette, ShieldCheck, QrCode, Users, Loader2, Plug, Gift, CreditCard, History, Store } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
@@ -17,6 +17,7 @@ import { PlanPanel } from '@/components/settings/plan-panel';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { EmbeddedSignupPanel } from '@/components/settings/embedded-signup-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
+import { BusinessPackSettingsPanel } from '@/components/settings/business-pack-settings-panel';
 import { ActivityPanel } from '@/components/settings/activity-panel';
 import { useBusinessRole } from '@/hooks/use-business-role';
 import { useAuth } from '@/hooks/use-auth';
@@ -32,6 +33,7 @@ const TAB_VALUES = [
   'consent',
   'qr-optin',
   'offers',
+  'business',
   'appearance',
   'team',
   'plan',
@@ -159,6 +161,13 @@ export default function SettingsPage() {
             Offers
           </TabsTrigger>
           <TabsTrigger
+            value="business"
+            className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
+          >
+            <Store className="size-4" />
+            Business
+          </TabsTrigger>
+          <TabsTrigger
             value="appearance"
             className="data-active:bg-slate-800 data-active:text-primary text-slate-400"
           >
@@ -248,6 +257,17 @@ export default function SettingsPage() {
             <p className="text-sm text-slate-400 py-8 text-center">
               No business found for your account yet. Platform admins: open this
               from Admin → Businesses → a business to manage its offers.
+            </p>
+          )}
+        </TabsContent>
+
+        <TabsContent value="business">
+          {businessId ? (
+            <BusinessPackSettingsPanel businessId={businessId} />
+          ) : (
+            <p className="text-sm text-slate-400 py-8 text-center">
+              No business found for your account yet. Platform admins: open this
+              from Admin → Businesses → a business to manage its details.
             </p>
           )}
         </TabsContent>

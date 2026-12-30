@@ -19,6 +19,45 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part D3 (Settings fields the packs
+  need)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit,
+  not pushed; new migration `062_business_assets_storage.sql`, also
+  still unapplied anywhere, same as 061). New Settings → Business
+  tab: owner_notify_phone, languages, UPI ID + QR image upload, store
+  address/maps link/timings, delivery areas, real-estate budget/
+  location lists.
+  - Only the QR **image** needed new storage (migration 062's
+    `business-assets` bucket, mirroring `product-images` exactly).
+    Everything else lives in `businesses.pack_settings` (migration
+    061's JSONB column — added back in Part B specifically for this,
+    confirmed nothing else writes to it yet, so a full-replace save
+    is safe) plus the pre-existing `owner_notify_phone`/`languages`
+    columns — **no new migration needed for the text fields**.
+  - `src/lib/business/pack-settings.ts` (+10 tests): load/validate/
+    save, mirroring `src/lib/business/offers.ts`'s shape. Validates
+    the phone as E.164, rejects a disabled/unknown language code, and
+    rejects a maps link that isn't a URL.
+  - `GET/POST /api/business/pack-settings` (+8 route tests): same
+    convention as `/api/business/offers` (query-param businessId on
+    GET, body businessId on POST, `business.settings` action).
+  - `BusinessPackSettingsPanel`: one combined card (not its own sub-
+    tab) since these are low-traffic, rarely-changed fields; the QR
+    upload reuses `profile-form.tsx`'s direct-to-Supabase-Storage
+    pattern verbatim, just against the new bucket/path.
+  - Full suite: 138 files / 1498 tests green; typecheck/lint/build
+    clean.
+  - **Known gaps, deliberately deferred**: D2's "Test on my phone"
+    can now actually work once an owner fills in owner_notify_phone
+    here — but nothing in the real_estate/grocery/etc. pack flows has
+    been wired to actually *read* `pack_settings`' delivery-areas/
+    budget/location lists yet (their `collect_input` steps still use
+    the fixed choice lists authored in Part C) — that's flow-content
+    work, not a Settings-form task, and stays a known gap until a
+    pack is updated to read these at apply/compile time. Saving
+    `pack_settings` fully replaces it (no merge) — safe today since
+    nothing else uses that column, but would need to change to a
+    merge the moment a second feature starts writing to it.
+
 - **Flow engine + industry packs — Part D2 (flow list/toggle/edit-
   texts/reset/test)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`,
   local commit, not pushed). New page `/automations/flows` lists
