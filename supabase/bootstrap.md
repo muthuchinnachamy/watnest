@@ -177,6 +177,7 @@ and `docs/DEPLOY_VPS.md` both link here instead of repeating it:
 | `watnest-reports` | `30 0 * * *` | 06:00 daily | Sends the monthly (1st) / weekly (Mon) results summary — gated inside the route, not by this schedule. |
 | `watnest-automations` | `*/2 * * * *` | every 2 min | Resumes automations paused on a Wait step. |
 | `watnest-flows` | `*/15 * * * *` | every 15 min | Times out abandoned Flow runs. |
+| `watnest-flow-jobs` | `* * * * *` | every minute | Drains `flow_scheduled_jobs` — the `wait` / `schedule_template` flow-pack node types' delayed sends. |
 | `watnest-coupon-expiry` | `0 2 * * *` | 07:30 daily | Marks expired, unredeemed welcome coupons. |
 | `watnest-error-cleanup` | `0 3 * * *` | 08:30 daily | Deletes `app_errors` rows older than 30 days (P0 Part E). |
 
@@ -232,6 +233,21 @@ select cron.schedule(
   $$
   select net.http_post(
     url := 'https://watnest.homebutton.tech/api/cron/flows',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+select cron.schedule(
+  'watnest-flow-jobs',
+  '* * * * *',
+  $$
+  select net.http_post(
+    url := 'https://watnest.homebutton.tech/api/cron/flow-jobs',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')

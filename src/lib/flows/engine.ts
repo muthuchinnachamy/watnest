@@ -54,7 +54,21 @@ import {
   type SetTagNodeConfig,
   type StartNodeConfig,
   type KeywordTriggerConfig,
+  type ButtonIdTriggerConfig,
+  type WaitNodeConfig,
 } from "./types";
+import type { I18nText } from "@/lib/i18n/languages";
+import {
+  resolveNodeText,
+  validateCollectedInput,
+  executeSendMedia,
+  executeSendOffer,
+  executeSetLead,
+  executeNotifyOwner,
+  executeScheduleTemplate,
+  scheduleWaitJob,
+} from "./node-handlers";
+import { sendShowCatalogList, matchShowCatalogReply } from "./node-handlers-catalog";
 
 // ============================================================
 // Pure helpers — extracted so engine.test.ts can exercise them
@@ -81,6 +95,14 @@ export function matchReplyId(
       if (hit) return hit.next_node_key;
     }
     return null;
+  }
+  if (node.node_type === "show_catalog") {
+    // Every row (category or product) advances to the same
+    // next_node_key — see node-handlers-catalog.ts's header comment
+    // for why this node doesn't do per-row routing like send_list.
+    const selection = matchShowCatalogReply(reply_id);
+    if (!selection) return null;
+    return (node.config as { next_node_key?: string }).next_node_key ?? null;
   }
   return null;
 }
@@ -113,16 +135,24 @@ export function isAutoAdvancing(node_type: string): boolean {
     node_type === "start" ||
     node_type === "send_message" ||
     node_type === "condition" ||
-    node_type === "set_tag"
+    node_type === "set_tag" ||
+    node_type === "send_media" ||
+    node_type === "send_offer" ||
+    node_type === "set_lead" ||
+    node_type === "notify_owner" ||
+    node_type === "schedule_template"
   );
 }
 
-/** Nodes that send a prompt and suspend awaiting a customer reply. */
+/** Nodes that send a prompt and suspend awaiting a customer reply (or,
+ *  for `wait`, a scheduled job firing — see scheduleWaitJob). */
 export function isSuspending(node_type: string): boolean {
   return (
     node_type === "send_buttons" ||
     node_type === "send_list" ||
-    node_type === "collect_input"
+    node_type === "collect_input" ||
+    node_type === "show_catalog" ||
+    node_type === "wait"
   );
 }
 
@@ -209,6 +239,23 @@ async function loadFlow(
     return null;
   }
   return (data as FlowRow | null) ?? null;
+}
+
+/**
+ * Which pack (if any) produced this run's flow — `set_lead` tags the
+ * lead row with it (leads.pack_key, migration 061). `null` for a
+ * hand-built Flows BETA flow, which has no business_flows row.
+ */
+async function loadBusinessFlowForRun(
+  db: AdminClient,
+  run: FlowRunRow,
+): Promise<{ pack_key: string } | null> {
+  const { data } = await db
+    .from("business_flows")
+    .select("pack_key")
+    .eq("flow_id", run.flow_id)
+    .maybeSingle();
+  return (data as { pack_key: string } | null) ?? null;
 }
 
 /**
@@ -308,10 +355,6 @@ async function findEntryFlow(
   message: ParsedInbound,
   isFirstInbound: boolean,
 ): Promise<FlowRow | null> {
-  // Only text messages can match an entry trigger. Interactive replies
-  // are responses to existing prompts; they never start a new flow.
-  if (message.kind !== "text") return null;
-
   // Pull all active flows for this user. Active set is bounded (the
   // builder discourages double-trigger overlap; partial index makes
   // the lookup index-supported).
@@ -324,6 +367,23 @@ async function findEntryFlow(
   if (error || !flows) return null;
 
   const typed = flows as FlowRow[];
+
+  // An interactive reply only ever starts a flow via the `button_id`
+  // trigger (e.g. a broadcast's own button, not one this engine sent
+  // — those are mid-run replies, handled by handleReplyForActiveRun
+  // instead). Every other trigger type only matches typed text.
+  if (message.kind === "interactive_reply") {
+    for (const flow of typed) {
+      if (
+        flow.trigger_type === "button_id" &&
+        (flow.trigger_config as ButtonIdTriggerConfig).button_id === message.reply_id
+      ) {
+        return flow;
+      }
+    }
+    return null;
+  }
+
   for (const flow of typed) {
     if (flow.trigger_type === "keyword") {
       if (matchesKeywordTrigger(
@@ -335,7 +395,11 @@ async function findEntryFlow(
     } else if (flow.trigger_type === "first_inbound_message" && isFirstInbound) {
       return flow;
     }
-    // 'manual' triggers do not auto-start from inbound messages.
+    // 'manual', 'qr_tag', 'ad_referral' and 'inactivity' triggers do
+    // not auto-start from a plain inbound text message — qr_tag/
+    // ad_referral need payload the webhook doesn't thread through to
+    // this entry point yet (pack-specific wiring, Part C); inactivity
+    // is cron-driven, never inbound-driven.
   }
   return null;
 }
@@ -352,14 +416,23 @@ async function sendButtonsAndSuspend(
   node: FlowNodeRow,
 ): Promise<{ outcome: "advanced"; node_key: string }> {
   const cfg = node.config as unknown as SendButtonsNodeConfig;
+  // Each resolveNodeText call below does its own contact+business
+  // language lookup — a few extra round trips per send, acceptable
+  // for v1; worth batching into one lookup if this node type turns
+  // out to be a hot path once packs are in real use.
   const { whatsapp_message_id } = await engineSendInteractiveButtons({
     userId: run.user_id,
     conversationId: run.conversation_id!,
     contactId: run.contact_id!,
-    bodyText: cfg.text,
-    headerText: cfg.header_text,
-    footerText: cfg.footer_text,
-    buttons: cfg.buttons.map((b) => ({ id: b.reply_id, title: b.title })),
+    bodyText: await resolveNodeText(db, run.contact_id, run.business_id, cfg.text),
+    headerText: cfg.header_text ? await resolveNodeText(db, run.contact_id, run.business_id, cfg.header_text) : undefined,
+    footerText: cfg.footer_text ? await resolveNodeText(db, run.contact_id, run.business_id, cfg.footer_text) : undefined,
+    buttons: await Promise.all(
+      cfg.buttons.map(async (b) => ({
+        id: b.reply_id,
+        title: await resolveNodeText(db, run.contact_id, run.business_id, b.title),
+      })),
+    ),
   });
   await logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_buttons",
@@ -387,22 +460,28 @@ async function sendListAndSuspend(
   node: FlowNodeRow,
 ): Promise<{ outcome: "advanced"; node_key: string }> {
   const cfg = node.config as unknown as SendListNodeConfig;
+  const resolve = (t: string | I18nText | undefined) =>
+    t === undefined ? Promise.resolve(undefined) : resolveNodeText(db, run.contact_id, run.business_id, t);
   const { whatsapp_message_id } = await engineSendInteractiveList({
     userId: run.user_id,
     conversationId: run.conversation_id!,
     contactId: run.contact_id!,
-    bodyText: cfg.text,
-    buttonLabel: cfg.button_label,
-    headerText: cfg.header_text,
-    footerText: cfg.footer_text,
-    sections: cfg.sections.map((s) => ({
-      title: s.title,
-      rows: s.rows.map((r) => ({
-        id: r.reply_id,
-        title: r.title,
-        description: r.description,
+    bodyText: (await resolve(cfg.text)) ?? "",
+    buttonLabel: (await resolve(cfg.button_label)) ?? "",
+    headerText: await resolve(cfg.header_text),
+    footerText: await resolve(cfg.footer_text),
+    sections: await Promise.all(
+      cfg.sections.map(async (s) => ({
+        title: await resolve(s.title),
+        rows: await Promise.all(
+          s.rows.map(async (r) => ({
+            id: r.reply_id,
+            title: (await resolve(r.title)) ?? "",
+            description: await resolve(r.description),
+          })),
+        ),
       })),
-    })),
+    ),
   });
   await logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_list",
@@ -438,6 +517,19 @@ async function executeHandoff(
       .from("conversations")
       .update(convUpdate)
       .eq("id", run.conversation_id);
+  }
+  // Pause the bot for this contact for 12h (or until staff closes the
+  // conversation, which already flips its status away from 'pending'
+  // elsewhere) — otherwise the very next inbound message could
+  // auto-start a fresh flow/automation and talk over the human who
+  // just took over (INDUSTRY_FLOW_PACKS.md ADDENDUM point 4's pause
+  // mechanism, reused here rather than only for the coexistence case
+  // it was first written for).
+  if (run.contact_id) {
+    await db
+      .from("contacts")
+      .update({ bot_paused_until: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString() })
+      .eq("id", run.contact_id);
   }
   await logEvent(db, run.id, "handoff", node.node_key, {
     note: cfg.note ?? null,
@@ -572,11 +664,12 @@ async function advanceFromNodeKey(
     if (node.node_type === "send_message") {
       const cfg = node.config as unknown as SendMessageNodeConfig;
       try {
+        const resolvedText = await resolveNodeText(db, run.contact_id, run.business_id, cfg.text);
         const { whatsapp_message_id } = await engineSendText({
           userId: run.user_id,
           conversationId: run.conversation_id!,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.text, run.vars),
+          text: interpolateVars(resolvedText, run.vars),
         });
         await logEvent(db, run.id, "message_sent", node.node_key, {
           node_type: "send_message",
@@ -598,11 +691,12 @@ async function advanceFromNodeKey(
       // wake us up via handleReplyForActiveRun's collect_input branch.
       const cfg = node.config as unknown as CollectInputNodeConfig;
       try {
+        const resolvedPrompt = await resolveNodeText(db, run.contact_id, run.business_id, cfg.prompt_text);
         const { whatsapp_message_id } = await engineSendText({
           userId: run.user_id,
           conversationId: run.conversation_id!,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.prompt_text, run.vars),
+          text: interpolateVars(resolvedPrompt, run.vars),
         });
         await logEvent(db, run.id, "message_sent", node.node_key, {
           node_type: "collect_input",
@@ -690,6 +784,82 @@ async function advanceFromNodeKey(
       }
       currentKey = cfg.next_node_key;
       continue;
+    }
+    if (
+      node.node_type === "send_media" ||
+      node.node_type === "send_offer" ||
+      node.node_type === "set_lead" ||
+      node.node_type === "notify_owner" ||
+      node.node_type === "schedule_template"
+    ) {
+      try {
+        if (node.node_type === "send_media") {
+          await executeSendMedia(db, run, node, run.business_id);
+        } else if (node.node_type === "send_offer") {
+          await executeSendOffer(db, run, node, run.business_id);
+        } else if (node.node_type === "set_lead") {
+          const businessFlow = await loadBusinessFlowForRun(db, run);
+          await executeSetLead(db, run, node, run.business_id, businessFlow?.pack_key ?? null);
+        } else if (node.node_type === "notify_owner") {
+          await executeNotifyOwner(db, run, node, run.business_id);
+        } else {
+          await executeScheduleTemplate(db, run, node, run.business_id);
+        }
+      } catch (err) {
+        await logEvent(db, run.id, "error", node.node_key, {
+          reason: `${node.node_type}_failed`,
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        await endRun(db, run.id, "failed", `${node.node_type}_failed`);
+        return { outcome: "completed" };
+      }
+      currentKey = (node.config as { next_node_key: string }).next_node_key;
+      continue;
+    }
+    if (node.node_type === "wait") {
+      const cfg = node.config as unknown as WaitNodeConfig;
+      try {
+        await scheduleWaitJob(db, run, node, run.business_id);
+      } catch (err) {
+        await logEvent(db, run.id, "error", node.node_key, {
+          reason: "wait_schedule_failed",
+          detail: err instanceof Error ? err.message : String(err),
+        });
+        await endRun(db, run.id, "failed", "wait_schedule_failed");
+        return { outcome: "completed" };
+      }
+      const advanced = await advanceCurrentNodeKey(db, run.id, run.current_node_key, node.node_key);
+      if (!advanced) {
+        await logEvent(db, run.id, "error", node.node_key, { reason: "lost_race_during_advance" });
+      }
+      await logEvent(db, run.id, "message_sent", node.node_key, {
+        node_type: "wait",
+        minutes: cfg.minutes,
+      });
+      return { outcome: "advanced" };
+    }
+    if (node.node_type === "show_catalog") {
+      const sent = await sendShowCatalogList(db, run, node, run.business_id);
+      if (!sent) {
+        // Empty catalog — nothing to show. Fall through to next_node_key
+        // immediately rather than suspend on a message that never sent.
+        const cfg = node.config as { next_node_key?: string };
+        if (!cfg.next_node_key) {
+          await endRun(db, run.id, "completed", "empty_catalog");
+          return { outcome: "completed" };
+        }
+        currentKey = cfg.next_node_key;
+        continue;
+      }
+      await logEvent(db, run.id, "message_sent", node.node_key, {
+        node_type: "show_catalog",
+        whatsapp_message_id: sent.whatsapp_message_id,
+      });
+      const advanced = await advanceCurrentNodeKey(db, run.id, run.current_node_key, node.node_key);
+      if (!advanced) {
+        await logEvent(db, run.id, "error", node.node_key, { reason: "lost_race_during_advance" });
+      }
+      return { outcome: "advanced" };
     }
     if (node.node_type === "send_buttons") {
       await sendButtonsAndSuspend(db, run, node);
@@ -781,6 +951,28 @@ async function advanceCurrentNodeKey(
   return Array.isArray(data) && data.length > 0;
 }
 
+/**
+ * Resumes a run that was suspended at a `wait` node, once its
+ * scheduled job fires (scheduled-jobs.ts's cron drain). A no-op when
+ * the run already ended or moved on (the customer replied in the
+ * meantime, which cancels the job — see handleReplyForActiveRun's
+ * wait branch — but a job already claimed by the cron right as that
+ * happens can still reach here once), or when `current_node_key`
+ * isn't a `wait` node at all (same race, belt-and-suspenders).
+ */
+export async function resumeFlowRunAfterWait(flowRunId: string): Promise<void> {
+  const db = supabaseAdmin();
+  const { data: run } = await db.from("flow_runs").select("*").eq("id", flowRunId).maybeSingle();
+  const runRow = run as FlowRunRow | null;
+  if (!runRow || runRow.status !== "active" || !runRow.current_node_key) return;
+  const nodes = await loadAllNodes(db, runRow.flow_id);
+  const waitNode = nodes.get(runRow.current_node_key);
+  if (!waitNode || waitNode.node_type !== "wait") return;
+  const nextKey = (waitNode.config as { next_node_key?: string }).next_node_key;
+  if (!nextKey) return;
+  await advanceFromNodeKey(db, runRow, nextKey, nodes);
+}
+
 // ============================================================
 // Public entry point — the webhook calls this on every inbound.
 // ============================================================
@@ -790,6 +982,23 @@ export async function dispatchInboundToFlows(
 ): Promise<DispatchInboundResult> {
   const db = supabaseAdmin();
   try {
+    // `contacts.bot_paused_until` (migration 038, reused per
+    // INDUSTRY_FLOW_PACKS.md's ADDENDUM point 4) — set by a
+    // `handover_to_staff` node or by a Coexistence owner-reply echo.
+    // While paused, the engine does nothing at all for this contact:
+    // no advance, no new run. Fails open (proceeds normally) on a
+    // lookup error so a transient DB hiccup never silently mutes the
+    // bot for every contact.
+    const { data: pauseRow } = await db
+      .from("contacts")
+      .select("bot_paused_until")
+      .eq("id", input.contactId)
+      .maybeSingle();
+    const pausedUntil = (pauseRow as { bot_paused_until?: string | null } | null)?.bot_paused_until;
+    if (pausedUntil && new Date(pausedUntil).getTime() > Date.now()) {
+      return { consumed: false, outcome: "no_match" };
+    }
+
     const activeRun = await loadActiveRunForContact(
       db,
       input.userId,
@@ -886,18 +1095,31 @@ async function handleReplyForActiveRun(
   if (
     message.kind === "interactive_reply" &&
     (currentNode.node_type === "send_buttons" ||
-      currentNode.node_type === "send_list")
+      currentNode.node_type === "send_list" ||
+      currentNode.node_type === "show_catalog")
   ) {
     matched = matchReplyId(currentNode, message.reply_id);
+    if (matched && currentNode.node_type === "show_catalog") {
+      const selection = matchShowCatalogReply(message.reply_id);
+      if (selection) {
+        const newVars = { ...run.vars, show_catalog_selection: selection };
+        const { error } = await db.from("flow_runs").update({ vars: newVars }).eq("id", run.id);
+        if (!error) run.vars = newVars;
+      }
+    }
   } else if (
     message.kind === "text" &&
     currentNode.node_type === "collect_input"
   ) {
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
-    const captured = message.text.trim();
-    if (captured.length > 0 && cfg.var_key) {
+    // validateCollectedInput passes any non-empty text through
+    // unchanged for the pre-existing 'any'/undefined validation, so
+    // hand-built flows authored before pack-schema's richer
+    // validation types existed behave exactly as before.
+    const result = validateCollectedInput(cfg, message.text);
+    if (result.ok && cfg.var_key) {
       // Persist captured value + reset reprompt count atomically.
-      const newVars = { ...run.vars, [cfg.var_key]: captured };
+      const newVars = { ...run.vars, [cfg.var_key]: result.value };
       const { error: capErr } = await db
         .from("flow_runs")
         .update({
@@ -913,7 +1135,7 @@ async function handleReplyForActiveRun(
         run.reprompt_count = 0;
         await logEvent(db, run.id, "node_entered", currentNode.node_key, {
           captured_key: cfg.var_key,
-          captured_length: captured.length,
+          captured_length: result.value.length,
         });
         matched = cfg.next_node_key;
       }
@@ -941,6 +1163,74 @@ async function handleReplyForActiveRun(
       flow_run_id: run.id,
       outcome: outcome.outcome,
     };
+  }
+
+  // Re-engaging while a `wait` node is pending satisfies the wait —
+  // cancel its scheduled job (B4: "cancel pending wait jobs when the
+  // contact replies") and advance immediately rather than making the
+  // customer sit through the generic fallback/reprompt path, which
+  // has nothing to resend for a node that sent no prompt in the
+  // first place.
+  if (currentNode.node_type === "wait") {
+    const cfg = currentNode.config as unknown as WaitNodeConfig;
+    await db
+      .from("flow_scheduled_jobs")
+      .update({ status: "cancelled" })
+      .eq("flow_run_id", run.id)
+      .eq("status", "pending");
+    const outcome = await advanceFromNodeKey(db, run, cfg.next_node_key, nodes);
+    return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
+  }
+
+  // A pack-authored collect_input with its own max_retries/retry_text
+  // (INDUSTRY_FLOW_PACKS.md B1) overrides the flow-level fallback
+  // policy for this one node — a hand-built flow's collect_input
+  // never sets max_retries, so it falls straight through to the
+  // generic policy below exactly as before.
+  if (
+    currentNode.node_type === "collect_input" &&
+    message.kind === "text" &&
+    (currentNode.config as unknown as CollectInputNodeConfig).max_retries !== undefined
+  ) {
+    const cfg = currentNode.config as unknown as CollectInputNodeConfig;
+    const maxRetries = cfg.max_retries ?? 2;
+    const newReprompts = run.reprompt_count + 1;
+    await db.from("flow_runs").update({ reprompt_count: newReprompts }).eq("id", run.id);
+    await logEvent(db, run.id, "fallback_fired", currentNode.node_key, {
+      action: newReprompts > maxRetries ? "handoff" : "reprompt",
+      reprompt_count: newReprompts,
+    });
+    if (newReprompts > maxRetries) {
+      if (run.conversation_id) {
+        await db
+          .from("conversations")
+          .update({ status: "pending", updated_at: new Date().toISOString() })
+          .eq("id", run.conversation_id);
+      }
+      await endRun(db, run.id, "handed_off", "collect_input_max_retries");
+      return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
+    }
+    const businessId = run.business_id;
+    const retryText = await resolveNodeText(
+      db,
+      run.contact_id,
+      businessId,
+      cfg.retry_text ?? cfg.prompt_text,
+    );
+    try {
+      await engineSendText({
+        userId: run.user_id,
+        conversationId: run.conversation_id!,
+        contactId: run.contact_id!,
+        text: interpolateVars(retryText, run.vars),
+      });
+    } catch (err) {
+      await logEvent(db, run.id, "error", currentNode.node_key, {
+        reason: "reprompt_send_failed",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return { consumed: true, flow_run_id: run.id, outcome: "fallback_fired" };
   }
 
   // No match → fallback. Apply the policy.
@@ -973,11 +1263,12 @@ async function handleReplyForActiveRun(
       // or var_key missing — rare). Re-send the prompt so they try again.
       const cfg = currentNode.config as unknown as CollectInputNodeConfig;
       try {
+        const resolvedPrompt = await resolveNodeText(db, run.contact_id, run.business_id, cfg.prompt_text);
         await engineSendText({
           userId: run.user_id,
           conversationId: run.conversation_id!,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.prompt_text, run.vars),
+          text: interpolateVars(resolvedPrompt, run.vars),
         });
       } catch (err) {
         await logEvent(db, run.id, "error", currentNode.node_key, {

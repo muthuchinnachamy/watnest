@@ -6,12 +6,13 @@
 -- the secret here, and never commit a copy of this file with a real
 -- value substituted in.
 --
--- Covers the 4 jobs this VPS deploy runs via pg_cron (watnest-reports,
--- watnest-automations, watnest-flows, watnest-coupon-expiry). The 5th
--- job in supabase/bootstrap.md, watnest-broadcast-worker, is
--- deliberately NOT scheduled here — on this deploy it runs as a
--- persistent PM2 process instead (watnest-worker, see
--- deploy/ecosystem.config.js and docs/DEPLOY_VPS.md step 2).
+-- Covers the 5 jobs this VPS deploy runs via pg_cron (watnest-reports,
+-- watnest-automations, watnest-flows, watnest-flow-jobs,
+-- watnest-coupon-expiry). The 6th job in supabase/bootstrap.md,
+-- watnest-broadcast-worker, is deliberately NOT scheduled here — on
+-- this deploy it runs as a persistent PM2 process instead
+-- (watnest-worker, see deploy/ecosystem.config.js and
+-- docs/DEPLOY_VPS.md step 2).
 
 \set ON_ERROR_STOP on
 
@@ -85,6 +86,22 @@ select cron.schedule(
   $$
   select net.http_post(
     url := 'https://watnest.homebutton.tech/api/cron/flows',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')
+    ),
+    body := '{}'::jsonb
+  ) as request_id;
+  $$
+);
+
+select cron.unschedule('watnest-flow-jobs');
+select cron.schedule(
+  'watnest-flow-jobs',
+  '* * * * *', -- every 1 min — wait/schedule_template nodes need a tight cadence
+  $$
+  select net.http_post(
+    url := 'https://watnest.homebutton.tech/api/cron/flow-jobs',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')

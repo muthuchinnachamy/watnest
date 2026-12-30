@@ -18,6 +18,8 @@
  * references in JSONB.
  */
 
+import type { I18nText } from "@/lib/i18n/languages";
+
 // ============================================================
 // Node configs (discriminated union by node_type)
 // ============================================================
@@ -28,41 +30,44 @@ export interface StartNodeConfig {
 }
 
 export interface SendMessageNodeConfig {
-  /** Plain text sent to the customer; can interpolate {{vars.X}}. */
-  text: string;
+  /** Plain text sent to the customer; can interpolate {{vars.X}}.
+   *  Accepts an I18nText map for pack-authored flows — resolved per
+   *  contact at send time (resolveNodeText in node-handlers.ts); a
+   *  hand-built flow's plain string passes through unchanged. */
+  text: string | I18nText;
   /** Auto-advance target after the message lands at Meta. */
   next_node_key: string;
 }
 
 export interface SendButtonsNodeConfig {
-  text: string;
+  text: string | I18nText;
   /** Optional header / footer lines around the buttons. */
-  header_text?: string;
-  footer_text?: string;
+  header_text?: string | I18nText;
+  footer_text?: string | I18nText;
   /** 1-3 buttons; Meta cap enforced in meta-api validation. */
   buttons: Array<{
     /** Stable id sent back by Meta when this button is tapped. */
     reply_id: string;
     /** Visible label (≤ 20 chars per Meta). */
-    title: string;
+    title: string | I18nText;
     /** node_key the runner advances to when this button is tapped. */
     next_node_key: string;
   }>;
 }
 
 export interface SendListNodeConfig {
-  text: string;
+  text: string | I18nText;
   /** Label of the tap-to-expand button on the message bubble. */
-  button_label: string;
-  header_text?: string;
-  footer_text?: string;
+  button_label: string | I18nText;
+  header_text?: string | I18nText;
+  footer_text?: string | I18nText;
   /** 1-10 rows TOTAL across sections; cap enforced in meta-api. */
   sections: Array<{
-    title?: string;
+    title?: string | I18nText;
     rows: Array<{
       reply_id: string;
-      title: string;
-      description?: string;
+      title: string | I18nText;
+      description?: string | I18nText;
       next_node_key: string;
     }>;
   }>;
@@ -82,27 +87,34 @@ export interface HandoffNodeConfig {
  * Captures the customer's next free-text reply into
  * `flow_runs.vars[var_key]`, then advances.
  *
- * v1.5 ships without runtime validation (`validation` is accepted on
- * the config for forward compat but ignored by the runner); the
- * builder still surfaces the field so users can author flows that
- * v2 will start enforcing.
+ * `text`/`number`/`date`/`time`/`choice` (INDUSTRY_FLOW_PACKS.md Part
+ * B) are validated by validateCollectedInput in node-handlers.ts; a
+ * failed validation re-sends `retry_text` (falling back to
+ * `prompt_text`) up to `max_retries` times before falling through to
+ * the flow's normal fallback policy — same reprompt_count the v1.5
+ * engine already tracks, no new counter needed.
  */
 export interface CollectInputNodeConfig {
   /** Prompt text sent to the customer before they reply. */
-  prompt_text: string;
+  prompt_text: string | I18nText;
   /**
    * Key under which to store the captured text in
    * `flow_runs.vars`. Stable identifier — used by downstream
    * `condition` nodes and `handoff` notes via interpolation.
    */
   var_key: string;
-  /**
-   * Reserved for v2. Accepted on the config but ignored by the v1.5
-   * runner — captures any non-empty text.
-   */
-  validation?: "any" | "email" | "phone" | "regex";
+  validation?: "any" | "email" | "phone" | "regex" | "text" | "number" | "date" | "time" | "choice";
   /** Used only when `validation === 'regex'`. */
   regex?: string;
+  /** Used only when `validation === 'choice'` — accepted values
+   *  (case-insensitive match against the customer's typed reply). */
+  choices?: string[];
+  /** Sent instead of re-sending `prompt_text` verbatim on a failed
+   *  validation. Falls back to `prompt_text` when unset. */
+  retry_text?: string | I18nText;
+  /** Defaults to 2 when unset, matching the fallback policy's own
+   *  default max_reprompts. */
+  max_retries?: number;
   /** Node to advance to after capture. */
   next_node_key: string;
 }
@@ -147,13 +159,77 @@ export interface SetTagNodeConfig {
 // Terminal nodes carry no config — they just stop the run.
 export type EndNodeConfig = Record<string, never>;
 
+// ============================================================
+// Flow-pack node configs (INDUSTRY_FLOW_PACKS.md Part B). Text fields
+// accept either a plain string (hand-built Flows BETA flows keep
+// working unchanged) or an I18nText map (pack-authored flows) —
+// resolved at send time by src/lib/i18n/languages.ts's
+// resolveI18nText. See src/lib/flows/pack-schema.ts for the
+// zod-validated authoring shape these are compiled from.
+// ============================================================
+
+export interface SendMediaNodeConfig {
+  media_type: "image" | "video" | "document";
+  /** Public HTTPS link, or a cached Meta media id string. */
+  asset_url: string;
+  caption?: string | I18nText;
+  /** Required for media_type 'document' — the filename Meta shows. */
+  filename?: string;
+  next_node_key: string;
+}
+
+export interface ShowCatalogNodeConfig {
+  /** product_categories.key — omit to show the top-level category list. */
+  category?: string;
+  /** Auto-advance target once the customer leaves the catalog (e.g.
+   *  taps a non-catalog option). Catalog-internal navigation stays
+   *  inside the catalog's own reply-id scheme and does not consume
+   *  this pointer. */
+  next_node_key?: string;
+}
+
+export interface SendOfferNodeConfig {
+  /** offers.id (or a business-unique key resolved by apply-pack.ts). */
+  offer_key: string;
+  next_node_key?: string;
+}
+
+export interface SetLeadNodeConfig {
+  /** Free text, validated at the app layer against the pack's own
+   *  stage list (leads.pack_stage, migration 061 — deliberately not a
+   *  DB enum so a new pack needs no migration). */
+  stage?: string;
+  source?: "flow" | "ad" | "qr" | "manual";
+  /** Keys into flow_runs.vars to copy into leads.qualification. */
+  fields_from_collected: string[];
+  next_node_key: string;
+}
+
+export interface WaitNodeConfig {
+  minutes: number;
+  next_node_key: string;
+}
+
+export interface NotifyOwnerNodeConfig {
+  /** May interpolate {{vars.*}} and {{contact.*}} — see
+   *  interpolateTemplateVars in node-handlers.ts. */
+  text: string | I18nText;
+  next_node_key: string;
+}
+
+export interface ScheduleTemplateNodeConfig {
+  template_key: string;
+  /** Exactly one of these two is set — validated by pack-validate.ts. */
+  after?: { hours?: number; days?: number };
+  at_collected_date_offset?: { field: string; days: number };
+  variables_from_collected?: string[];
+  next_node_key: string;
+}
+
 /**
- * Total union — every concrete node_type the v1 engine understands.
+ * Total union — every concrete node_type the engine understands.
  * Add new node types here and the engine's switch will flag missing
  * cases via TypeScript's exhaustiveness check.
- *
- * v1.5+ additions (collect_input, condition, set_tag, http_fetch) will
- * extend this union — out-of-scope for the v1 engine PR.
  */
 export type FlowNodeConfig =
   | { node_type: "start"; config: StartNodeConfig }
@@ -164,7 +240,14 @@ export type FlowNodeConfig =
   | { node_type: "condition"; config: ConditionNodeConfig }
   | { node_type: "set_tag"; config: SetTagNodeConfig }
   | { node_type: "handoff"; config: HandoffNodeConfig }
-  | { node_type: "end"; config: EndNodeConfig };
+  | { node_type: "end"; config: EndNodeConfig }
+  | { node_type: "send_media"; config: SendMediaNodeConfig }
+  | { node_type: "show_catalog"; config: ShowCatalogNodeConfig }
+  | { node_type: "send_offer"; config: SendOfferNodeConfig }
+  | { node_type: "set_lead"; config: SetLeadNodeConfig }
+  | { node_type: "wait"; config: WaitNodeConfig }
+  | { node_type: "notify_owner"; config: NotifyOwnerNodeConfig }
+  | { node_type: "schedule_template"; config: ScheduleTemplateNodeConfig };
 
 export type FlowNodeType = FlowNodeConfig["node_type"];
 
@@ -184,10 +267,46 @@ export interface KeywordTriggerConfig {
 // the no-empty-object-type lint rule.
 export type FirstInboundTriggerConfig = Record<string, never>;
 
+/** Matches a tap on a specific interactive button/list reply_id that
+ *  did NOT originate from this flow itself (e.g. a broadcast's "Book
+ *  a call" button) — lets a pack flow start from a tap the way
+ *  `keyword`/`first_inbound_message` start from text. */
+export interface ButtonIdTriggerConfig {
+  button_id: string;
+}
+
+/** Matches the existing QR/standee opt-in tag system
+ *  (consent_settings.qr_tag, migration 027) — wiring this into the
+ *  webhook's QR branch is pack-specific (Part C), not part of the
+ *  generic engine. */
+export interface QrTagTriggerConfig {
+  qr_tag: string;
+}
+
+/** Matches a Click-to-WhatsApp ad referral. No knobs — any ad
+ *  referral on this account starts the flow; the referral payload
+ *  itself lands on `contacts.ad_referral` (migration 061) for
+ *  downstream `set_lead`/`notify_owner` interpolation. */
+export type AdReferralTriggerConfig = Record<string, never>;
+
+/** Scheduled, not inbound-driven — evaluated by a cron sweep over
+ *  contacts with no active run whose last customer message is older
+ *  than `hours`. Outside the 24h window this can only ever use an
+ *  approved template (see resolveSendMode in node-handlers.ts). */
+export interface InactivityTriggerConfig {
+  hours: number;
+}
+
 export type FlowTriggerConfig =
   | { trigger_type: "keyword"; config: KeywordTriggerConfig }
   | { trigger_type: "first_inbound_message"; config: FirstInboundTriggerConfig }
-  | { trigger_type: "manual"; config: Record<string, never> };
+  | { trigger_type: "manual"; config: Record<string, never> }
+  | { trigger_type: "button_id"; config: ButtonIdTriggerConfig }
+  | { trigger_type: "qr_tag"; config: QrTagTriggerConfig }
+  | { trigger_type: "ad_referral"; config: AdReferralTriggerConfig }
+  | { trigger_type: "inactivity"; config: InactivityTriggerConfig };
+
+export type FlowTriggerType = FlowTriggerConfig["trigger_type"];
 
 // ============================================================
 // DB-row shapes (read by the engine via supabaseAdmin)
@@ -199,8 +318,15 @@ export interface FlowRow {
   name: string;
   description: string | null;
   status: "draft" | "active" | "archived";
-  trigger_type: "keyword" | "first_inbound_message" | "manual";
-  trigger_config: KeywordTriggerConfig | FirstInboundTriggerConfig | Record<string, unknown>;
+  trigger_type: FlowTriggerType;
+  trigger_config:
+    | KeywordTriggerConfig
+    | FirstInboundTriggerConfig
+    | ButtonIdTriggerConfig
+    | QrTagTriggerConfig
+    | AdReferralTriggerConfig
+    | InactivityTriggerConfig
+    | Record<string, unknown>;
   entry_node_id: string | null;
   fallback_policy: FlowFallbackPolicy;
   execution_count: number;
@@ -224,6 +350,9 @@ export interface FlowRunRow {
   id: string;
   flow_id: string;
   user_id: string;
+  /** Populated by a DB trigger on INSERT (migration 035) — always
+   *  present, never written by the engine itself. */
+  business_id: string;
   contact_id: string | null;
   conversation_id: string | null;
   status:

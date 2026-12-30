@@ -19,6 +19,79 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part A (audit) + Part B (engine
+  extensions)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`). Part A
+  recommended **extending** the existing Flows (BETA) engine
+  (`flows`/`flow_nodes`/`flow_runs`/`flow_run_events`, migration 010)
+  rather than a second engine or migrating onto Automations — approved.
+  Part B, on top of it:
+  - New migration `061_flow_packs_engine.sql` (**not yet applied to any
+    DB** — run `npx supabase db push` on dev first): widens the
+    `flows`/`flow_nodes` type CHECKs for 4 new trigger types
+    (`button_id`/`qr_tag`/`ad_referral`/`inactivity`) and 7 new node
+    types (`send_media`/`show_catalog`/`send_offer`/`set_lead`/`wait`/
+    `notify_owner`/`schedule_template`); new `business_flows` (pack
+    provenance only — re-applying a pack updates the same `flows`/
+    `flow_nodes` rows in place, never a duplicate graph) and
+    `flow_scheduled_jobs` (delayed `wait`/`schedule_template` jobs)
+    tables; `conversations.last_customer_message_at` + trigger (closes
+    Part A's finding that the 24h customer-service window was never
+    tracked — `src/lib/flows/service-window.ts`); additive columns on
+    `leads` (`pack_key`/`pack_stage`/`lead_source`/`qualification`/
+    `flow_run_id`) and `businesses` (`industry`/`languages`/
+    `owner_notify_phone`/`pack_settings`) — none of Watnest's own
+    sales-pipeline columns/CHECKs touched.
+  - `src/lib/i18n/languages.ts`: en+ta enabled, ml placeholder
+    (`enabled:false`); `resolveI18nText` passes a plain string through
+    unchanged, so every `string → string | I18nText` type widening in
+    `flows/types.ts` is backward-compatible by construction for
+    existing hand-built flows.
+  - Pack-authoring DSL (`flows/pack-schema.ts`, zod) → validated
+    (`pack-validate.ts`: reachability + per-enabled-language text
+    coverage) → compiled (`compile-pack-step.ts`) → applied
+    (`apply-pack.ts`, idempotent upsert into `business_flows`/`flows`/
+    `flow_nodes`, re-apply preserves an owner's `edited_texts`
+    overrides on top).
+  - `engine.ts` wired: the 7 new node executors live in
+    `node-handlers.ts`/`node-handlers-catalog.ts` (kept out of
+    `engine.ts` for size); `button_id` trigger matching; a per-contact
+    `bot_paused_until` gate (existing column, now used generically —
+    also set 12h by any handoff, hand-built or pack); per-node
+    `collect_input` validation/retry override; a `wait` node that a
+    customer reply cancels and immediately advances. `send_message`/
+    `collect_input`/buttons/list sends now resolve `I18nText` fields,
+    free for existing plain-string flows.
+  - `scheduled-jobs.ts` + `POST /api/cron/flow-jobs` (added to
+    `scripts/ops/setup-cron.sql` + `supabase/bootstrap.md`, `* * * *
+    *`) drains `flow_scheduled_jobs`: `wait` resumes the run (skips
+    cleanly, doesn't crash-send, if the 24h window has lapsed by then —
+    full window-awareness on every ordinary send is a known gap, not
+    done); `schedule_template` sends via the existing approved-template
+    path.
+  - `meta-api.ts` gained `sendDocumentMessage` (no doc-sending existed
+    before); both engines' senders now tag `messages.source =
+    'automation'` (previously always defaulted to `'api'` — a real,
+    zero-blast-radius gap fix, confirmed nothing else reads that column
+    yet).
+  - Tests: 87 passing in `src/lib/flows` (was 52), full project
+    typecheck/lint clean. **Known gaps, flagged not silently dropped:**
+    `send_offer` only supports one coupon per contact (no multi-offer
+    table yet); `show_catalog` v1 is one flat list, no nested
+    browsing/pagination; `qr_tag`/`ad_referral` triggers aren't wired
+    into the webhook route yet (deferred to whichever Part C pack needs
+    them); `engine.ts` is now ~1360 lines, well past the ~400-line
+    guidance — flagged, not split now (the dispatch loop's closures
+    make a safe split nontrivial; redone only once Part C's actual pack
+    shapes are known, so it isn't split twice).
+  - **Not started**: Part B5, migrating the existing hardcoded
+    greeting/menu/catalog/offer/qr_tag behavior onto the engine as a
+    "core" pack — flagged in Part A as higher-risk (touches the
+    production webhook for real paying clients) and deliberately held
+    back for explicit parity testing rather than folded in here; Parts
+    C (5 industry packs), D (apply/preview/edit UI + leads view), E
+    (dedicated tests), F (docs + final local commit).
+  - No commit made yet (local-commit-only, at the very end, once C–F
+    are also green, per the task's own rule).
 - **Deals: INR everywhere** — dashboard's "Open deals value" stat and
   the pipeline board/cards/analytics/contact-detail deal lists were
   formatting in USD (`Intl.NumberFormat` hardcoded to `currency:
@@ -202,8 +275,13 @@ investigation, don't conflate with the above.
     scope" to its own in-scope section.
 - [ ] **4. Later**: Razorpay subscriptions (shared Razorpay account
       with another product → filter by `notes.product='watnest'`),
-      mobile PWA polish, flow engine + industry packs
-      (`docs/phase0/INDUSTRY_FLOW_PACKS.md`).
+      mobile PWA polish.
+- [ ] **5. Flow engine + industry packs**
+      (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`) — Part A (audit) + Part B
+      (engine extensions) done, see Done above; migration 061 not yet
+      applied to dev/prod. Next: Part C (5 industry packs), Part D
+      (apply/preview/edit UI + leads view), Part E (tests), Part F
+      (docs + one local commit at the end).
 
 ## Prod facts (no secrets)
 

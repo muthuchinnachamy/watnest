@@ -114,6 +114,7 @@ export async function engineSendText(
     content_text: args.text,
     message_id: waMessageId,
     status: 'sent',
+    source: 'automation',
   })
   if (msgErr) {
     throw new Error(`sent to Meta but DB insert failed: ${msgErr.message}`)
@@ -289,6 +290,7 @@ async function sendInteractiveViaMeta(
     interactive_options: interactiveOptions,
     message_id: waMessageId,
     status: 'sent',
+    source: 'automation',
   })
   if (msgErr) {
     throw new Error(`sent to Meta but DB insert failed: ${msgErr.message}`)

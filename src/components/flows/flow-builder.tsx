@@ -335,7 +335,17 @@ export function FlowBuilder({ initialFlow, initialNodes }: FlowBuilderProps) {
   const [state, setState] = useState<BuilderState>(() => ({
     name: initialFlow.name,
     description: initialFlow.description ?? "",
-    trigger_type: initialFlow.trigger_type,
+    // The v1 builder only authors keyword/first_inbound_message/manual
+    // triggers — the pack-only trigger types (button_id/qr_tag/
+    // ad_referral/inactivity, migration 061) are applied by the
+    // industry-pack compiler, never hand-edited here. A pack-applied
+    // flow opened in this UI falls back to 'manual' rather than widening
+    // this builder's own trigger picker to types it has no UI for.
+    trigger_type: (["keyword", "first_inbound_message", "manual"] as const).includes(
+      initialFlow.trigger_type as "keyword" | "first_inbound_message" | "manual",
+    )
+      ? (initialFlow.trigger_type as BuilderState["trigger_type"])
+      : "manual",
     trigger_config: initialFlow.trigger_config as Record<string, unknown>,
     entry_node_id: initialFlow.entry_node_id,
     status: initialFlow.status,

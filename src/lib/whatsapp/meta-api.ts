@@ -466,6 +466,43 @@ export async function sendVideoMessage(args: SendVideoMessageArgs): Promise<Meta
   return { messageId: data.messages[0].id }
 }
 
+export interface SendDocumentMessageArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  /** Public HTTPS link or a Meta media id — same shape as sendImageMessage. */
+  document: { link: string } | { id: string }
+  caption?: string
+  /** The filename Meta shows in the chat bubble (e.g. "brochure.pdf"). */
+  filename?: string
+}
+
+/** Send a standalone document message (flow packs' brochure/menu/
+ *  price-list sends — INDUSTRY_FLOW_PACKS.md Part C). */
+export async function sendDocumentMessage(args: SendDocumentMessageArgs): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, document, caption, filename } = args
+  const url = `${META_API_BASE}/${phoneNumberId}/messages`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to,
+      type: 'document',
+      document: { ...document, ...(caption ? { caption } : {}), ...(filename ? { filename } : {}) },
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
 export interface SendLocationMessageArgs {
   phoneNumberId: string
   accessToken: string

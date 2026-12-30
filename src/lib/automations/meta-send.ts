@@ -3,6 +3,7 @@ import {
   sendTemplateMessage,
   sendImageMessage,
   sendVideoMessage,
+  sendDocumentMessage,
   sendInteractiveList,
   sendInteractiveButtons,
   sendLocationMessage,
@@ -64,6 +65,16 @@ interface SendVideoArgs {
   caption?: string
 }
 
+interface SendDocumentArgs {
+  userId: string
+  conversationId: string
+  contactId: string
+  /** A cached Meta media id (preferred) or a public HTTPS link (fallback). */
+  document: { id: string } | { link: string }
+  caption?: string
+  filename?: string
+}
+
 interface SendInteractiveListArgs {
   userId: string
   conversationId: string
@@ -116,6 +127,12 @@ export async function engineSendVideo(
   return sendViaMeta({ ...args, kind: 'video' })
 }
 
+export async function engineSendDocument(
+  args: SendDocumentArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  return sendViaMeta({ ...args, kind: 'document' })
+}
+
 export async function engineSendInteractiveList(
   args: SendInteractiveListArgs,
 ): Promise<{ whatsapp_message_id: string }> {
@@ -139,6 +156,7 @@ type SendInput =
   | (SendTemplateArgs & { kind: 'template' })
   | (SendImageArgs & { kind: 'image' })
   | (SendVideoArgs & { kind: 'video' })
+  | (SendDocumentArgs & { kind: 'document' })
   | (SendInteractiveListArgs & { kind: 'interactive_list' })
   | (SendInteractiveButtonsArgs & { kind: 'interactive_buttons' })
   | (SendLocationArgs & { kind: 'location' })
@@ -210,6 +228,17 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         to: phone,
         video: input.video,
         caption: input.caption,
+      })
+      return r.messageId
+    }
+    if (input.kind === 'document') {
+      const r = await sendDocumentMessage({
+        phoneNumberId: client.phoneNumberId,
+        accessToken,
+        to: phone,
+        document: input.document,
+        caption: input.caption,
+        filename: input.filename,
       })
       return r.messageId
     }
@@ -291,15 +320,17 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
         ? 'image'
         : input.kind === 'video'
           ? 'video'
-          : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
-            ? 'interactive'
-            : input.kind === 'location'
-              ? 'location'
-              : 'text'
+          : input.kind === 'document'
+            ? 'document'
+            : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
+              ? 'interactive'
+              : input.kind === 'location'
+                ? 'location'
+                : 'text'
   const content_text =
     input.kind === 'text'
       ? input.text
-      : input.kind === 'image' || input.kind === 'video'
+      : input.kind === 'image' || input.kind === 'video' || input.kind === 'document'
         ? input.caption ?? null
         : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
           ? input.bodyText
@@ -312,9 +343,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       ? input.imageUrl
       : input.kind === 'video' && 'link' in input.video
         ? input.video.link
-        : input.kind === 'interactive_buttons'
-          ? input.headerImageUrl ?? null
-          : null
+        : input.kind === 'document' && 'link' in input.document
+          ? input.document.link
+          : input.kind === 'interactive_buttons'
+            ? input.headerImageUrl ?? null
+            : null
   // What we offered, for the inbox to render as read-only chips
   // (migration 043) — distinct from interactive_reply_id, which is
   // only ever set by the webhook on the customer's tap.
@@ -335,6 +368,11 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     template_name,
     message_id: waMessageId,
     status: 'sent',
+    // Distinguishes an engine send from a manual agent/API one
+    // (messages.source, migration 058) — previously left at the
+    // column default ('api'), which meant nothing could tell an
+    // automation/flow send apart from a human-typed one.
+    source: 'automation',
   })
   if (msgErr) {
     // Meta already has the message; record the DB error but don't pretend
@@ -352,11 +390,13 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
             ? input.caption || '[image]'
             : input.kind === 'video'
               ? input.caption || '[video]'
-              : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
-                ? input.bodyText
-                : input.kind === 'location'
-                  ? input.name || '[location]'
-                  : input.text,
+              : input.kind === 'document'
+                ? input.caption || '[document]'
+                : input.kind === 'interactive_list' || input.kind === 'interactive_buttons'
+                  ? input.bodyText
+                  : input.kind === 'location'
+                    ? input.name || '[location]'
+                    : input.text,
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
