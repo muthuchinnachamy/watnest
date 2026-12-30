@@ -19,6 +19,77 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part E (tests)** done
+  (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not pushed).
+  Went through every bullet of Part E's own checklist and either
+  confirmed existing coverage or added the real gap — not a blanket
+  re-test of everything already covered by D1-D6's own inline tests:
+  - **Schema** (every pack validates): already covered —
+    `src/lib/packs/index.test.ts` loops `listPacks()` and validates
+    every one. No new test needed.
+  - **Simulator, every flow of every pack**: new —
+    `src/lib/packs/preview-simulator-packs.test.ts` (+14 tests) drives
+    every real pack's every flow, in both languages, from entry to a
+    terminal step or a detected menu-loop cycle (grocery/restaurant/
+    DM-agency's main menus intentionally loop back to themselves —
+    first discovered by this test naively hanging at MAX_STEPS before
+    the cycle-detection was added). The literal "including the
+    invalid-input retry path" half doesn't apply to this module —
+    `resumeSimulation`'s `collect_input` branch never validates or
+    branches on input (it's a chat preview, not a validator); that
+    retry path is real-engine-only, covered below instead.
+  - **Engine** (trigger priority; session advance; handover pause;
+    "Hi" restart; fallback once/24h; per-wamid idempotency): new —
+    `src/lib/flows/trigger-matching.test.ts` (+7) and
+    `src/lib/flows/engine.test.ts` (+9, mocking every sibling module
+    as a spy — see its own header). Covers handover pause, per-wamid
+    idempotency, session advance (both collect_input capture and a
+    fresh run start), wait-cancelled-on-reply, and collect_input
+    max_retries exhaustion → handoff. **"Trigger priority" turned out
+    not to match the spec's own idealized tier order** (button_id >
+    qr_tag > keyword > ad_referral > first_message, from this same
+    doc's B3) — qr_tag/ad_referral aren't wired into plain-text entry
+    at all (Part C, undone), and among keyword/first_inbound_message
+    flows it's creation-order-first-match, not a type tier; the test
+    documents the real behavior. **"'Hi' restart" and "fallback once
+    per 24h" are legacy hand-built-flow/automations-engine concepts**
+    already covered by `webhook/route.test.ts` for that flow — the
+    generic pack engine has no mid-run "Hi" restart (a reply during an
+    active run always goes through `handleReplyForActiveRun`, never
+    back through trigger matching) and uses `reprompt_count`
+    (`fallback.test.ts`), not a wall-clock throttle; not re-tested
+    here since the behavior these words describe isn't this engine's.
+  - **24h window**: already covered where it's actually implemented —
+    `service-window.test.ts` (the predicate) and
+    `scheduled-jobs.test.ts` (the one enforcement point, the `wait`-
+    job resume path). **No automatic "use a template instead"
+    fallback exists anywhere in the generic engine** — ordinary in-
+    flow auto-advance sends have no window check at all, a gap
+    `scheduled-jobs.ts`'s own header already flagged, not solved by
+    this pass (would be new product behavior, not a test).
+  - **Scheduler**: wait-cancelled-on-reply and retries/backoff already
+    covered; follow-ups-cancelled-on-Won/Lost is Part D4's own new
+    coverage (`leads/[id]/route.test.ts`, `scheduled-jobs.test.ts`).
+  - **Apply**: idempotent and edited-texts-survive already covered;
+    new — added a no-cross-business-leak case to
+    `apply-pack.test.ts` (2 businesses, 2 different packs): separate
+    `flows`/`business_flows` rows, a tag scoped to only the business
+    that used it, and one business's edited text never reaching the
+    other's compiled `flow_nodes` on re-apply.
+  - **Parity**: new — `src/lib/packs/dress-shop-parity.test.ts` (+5),
+    structural only (greeting → menu → catalog/offer/store-info/
+    staff-handoff branches), against `dress_shop` as the "core pack."
+    Full nested catalog browsing stays a documented non-goal
+    (`node-handlers-catalog.ts`'s own header); QR opt-in isn't pack-
+    specific (shared `consent_settings.qr_tag` infra), so neither is
+    retested here.
+  - Full suite: 147 files / 1558 tests green. `npm run typecheck` and
+    `npm run lint` clean (0 errors). `npm run build` exit 0.
+    `npm run test:regression`'s A9/A10 fail against the dev Supabase
+    project — **pre-existing, already documented** (STATUS.md's open
+    item 3: migration 058 not yet applied there), unrelated to any
+    Part D/E work this session.
+
 - **Flow engine + industry packs — Part D6 (admin apply-on-behalf +
   setup-time) — Part D now fully done (D1-D6)** (`docs/Phase0/
   INDUSTRY_FLOW_PACKS.md`, local commit, not pushed). Admin →

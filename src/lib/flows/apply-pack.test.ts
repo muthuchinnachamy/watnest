@@ -175,4 +175,44 @@ describe("applyPackFlow", () => {
     const s1 = db.tables.flow_nodes.find((n) => n.node_key === "s1");
     expect((s1?.config as { tag_id: string }).tag_id).toBe(db.tables.tags[0].id);
   });
+
+  it("no cross-business leak: two businesses applying packs get fully separate rows, and one business's edited text never reaches the other's compiled nodes", async () => {
+    const flowWithTag: PackFlow = {
+      ...baseFlow,
+      steps: [
+        { id: "s1", type: "tag_contact", tag: "hot", next: "s2" },
+        { id: "s2", type: "end" },
+      ],
+    };
+
+    await applyPackFlow({
+      db, userId: "user-1", businessId: "biz-1", packKey: "dress_shop", flow: baseFlow, active: true, definitionVersion: 1,
+    });
+    await applyPackFlow({
+      db, userId: "user-2", businessId: "biz-2", packKey: "real_estate", flow: flowWithTag, active: true, definitionVersion: 1,
+    });
+
+    // Separate flows/business_flows rows, one per business.
+    expect(db.tables.flows).toHaveLength(2);
+    expect(db.tables.business_flows).toHaveLength(2);
+    expect(db.tables.business_flows.map((bf) => bf.business_id).sort()).toEqual(["biz-1", "biz-2"]);
+
+    // biz-2's "hot" tag is its own row, not shared with biz-1 (which
+    // never used tag_contact at all here).
+    expect(db.tables.tags).toHaveLength(1);
+    expect(db.tables.tags[0].business_id).toBe("biz-2");
+
+    // Editing biz-1's text and re-applying biz-1 must never touch
+    // biz-2's flow_nodes.
+    db.tables.business_flows.find((bf) => bf.business_id === "biz-1")!.edited_texts = {
+      "s1.text": "biz-1 only",
+    };
+    await applyPackFlow({
+      db, userId: "user-1", businessId: "biz-1", packKey: "dress_shop", flow: baseFlow, active: true, definitionVersion: 2,
+    });
+
+    const biz2Flow = db.tables.flows.find((f) => db.tables.business_flows.some((bf) => bf.business_id === "biz-2" && bf.flow_id === f.id));
+    const biz2Nodes = db.tables.flow_nodes.filter((n) => n.flow_id === biz2Flow?.id);
+    expect(biz2Nodes.some((n) => JSON.stringify(n.config).includes("biz-1 only"))).toBe(false);
+  });
 });
