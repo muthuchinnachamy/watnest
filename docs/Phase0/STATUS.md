@@ -44,9 +44,13 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
     `conversations.last_customer_message_at`, `leads`/`businesses`
     additive columns) and `062_business_assets_storage.sql` (the
     `business-assets` storage bucket for Part D3's UPI QR upload).
-    **Neither is confirmed applied to any DB yet** — this must happen,
-    dev first, before anything in this feature can be used for real;
-    nothing here was pushed to the `watnest` remote either, per
+    **Both applied to prod** (2026-12-30, confirmed via a direct
+    schema query — the CLI's own `supabase_migrations` tracking table
+    on the linked prod project still shows 047-062 as "pending" even
+    for migrations already known to be live, e.g. 057/058, so that
+    tracking table is not reliable here and a direct schema check was
+    used instead). Not yet applied to a separate dev project, and
+    nothing in this feature was pushed to the `watnest` remote, per
     standing instruction.
   - **5 packs, 7 flows total**: `dress_shop` (1 flow), `real_estate`
     (3: first-message, QR, ad), `grocery` (1), `restaurant_catering`
@@ -251,8 +255,8 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 - **Flow engine + industry packs — Part D3 (Settings fields the packs
   need)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit,
-  not pushed; new migration `062_business_assets_storage.sql`, also
-  still unapplied anywhere, same as 061). New Settings → Business
+  not pushed; new migration `062_business_assets_storage.sql`,
+  **applied to prod** 2026-12-30, same as 061). New Settings → Business
   tab: owner_notify_phone, languages, UPI ID + QR image upload, store
   address/maps link/timings, delivery areas, real-estate budget/
   location lists.
@@ -449,8 +453,8 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
     `flow_scheduled_jobs` only schedules relative to one flow run.
   - `restaurant_catering`'s catering lead is recorded with
     `lead_source: 'flow'`, not `'catering'` — the CHECK on
-    `leads.lead_source` (migration 061, still unapplied anywhere)
-    only allows `flow`/`ad`/`qr`/`manual`; widening it felt out of
+    `leads.lead_source` (migration 061) only allows
+    `flow`/`ad`/`qr`/`manual`; widening it felt out of
     place for Part C's data-only scope. The `catering_lead` tag is
     what actually distinguishes it from a pre-order.
   - `send_media`'s `asset_key` still isn't resolved to a real
@@ -494,8 +498,10 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
     #<tag>` still can't be *matched* by a flow yet, only pre-empted by
     one if a flow already has an active run or a keyword/button_id/
     first_inbound_message trigger).
-  - Migration `061` still not applied to dev/prod (pending from Part
-    B) — the user is applying it to dev separately.
+  - Migration `061` **applied to prod** (2026-12-30, confirmed via a
+    direct schema query — `business_flows`/`flow_scheduled_jobs`
+    tables and the `leads.pack_key`/`businesses.pack_settings`
+    columns all exist). Not yet applied anywhere else.
 
 - **Flow engine + industry packs — Part A (audit) + Part B (engine
   extensions)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`). Part A
@@ -503,8 +509,8 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
   (`flows`/`flow_nodes`/`flow_runs`/`flow_run_events`, migration 010)
   rather than a second engine or migrating onto Automations — approved.
   Part B, on top of it:
-  - New migration `061_flow_packs_engine.sql` (**not yet applied to any
-    DB** — run `npx supabase db push` on dev first): widens the
+  - New migration `061_flow_packs_engine.sql` (**applied to prod**,
+    2026-12-30): widens the
     `flows`/`flow_nodes` type CHECKs for 4 new trigger types
     (`button_id`/`qr_tag`/`ad_referral`/`inactivity`) and 7 new node
     types (`send_media`/`show_catalog`/`send_offer`/`set_lead`/`wait`/
@@ -754,10 +760,15 @@ investigation, don't conflate with the above.
       mobile PWA polish.
 - [x] **5. Flow engine + industry packs**
       (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`) — Parts A-F all done, see
-      Done above (Part F has the full final report). **Not yet
-      usable in prod**: migrations 061 and 062 are not yet applied to
-      dev or prod, and nothing in this feature has been pushed to the
-      `watnest` remote — both pending explicit go-ahead.
+      Done above (Part F has the full final report). Migrations 061
+      and 062 **applied to prod** (2026-12-30, confirmed via a direct
+      schema query — the CLI's own migration-tracking table on prod
+      isn't reliable, see Part F's note). Nothing in this feature has
+      been pushed to the `watnest` remote yet, and the app itself
+      hasn't been redeployed since — the new code (packs UI, leads
+      view, Settings → Business, admin apply-on-behalf) isn't live for
+      real users until that push + deploy happens, even though the DB
+      is ready for it.
 
 ## Prod facts (no secrets)
 
