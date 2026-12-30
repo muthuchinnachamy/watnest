@@ -29,6 +29,7 @@ import {
   FileBarChart,
   ShoppingBag,
   AlertTriangle,
+  Sparkles,
 } from "lucide-react";
 import {
   Avatar,
@@ -67,6 +68,7 @@ const navItems: NavItem[] = [
   // reach a business's report via /admin/businesses/[id] instead.
   { href: "/reports", label: "Reports", icon: FileBarChart },
   { href: "/automations", label: "Automations", icon: Zap },
+  { href: "/automations/packs", label: "Industry packs", icon: Sparkles, beta: true },
   { href: "/flows", label: "Flows", icon: Workflow, beta: true },
 ];
 

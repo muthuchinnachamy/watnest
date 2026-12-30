@@ -19,6 +19,65 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part D1 (pack apply/preview/submit
+  UI)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not
+  pushed). New page `/automations/packs` (picker, reusing the
+  `flows/page.tsx` grid convention) → `/automations/packs/[key]`
+  (chat-simulator preview, idempotent Apply, bulk Meta template
+  submit with a per-template-per-language status table + "fix and
+  resubmit"). Nav entry added in `sidebar.tsx`.
+  - `src/lib/packs/preview-simulator.ts` (+12 tests): pure, DB-free,
+    no-network walk of a pack's own `PackFlow` step list (not the
+    compiled `flow_nodes` rows) — auto-advances send_text/send_media/
+    send_offer/tag_contact/set_lead/wait/notify_owner/
+    schedule_template/goto in one call, stopping at buttons/list/
+    collect_input (interactive) or end/handover_to_staff (terminal).
+    Safe to import client-side; the chat UI (`chat-simulator.tsx`)
+    runs it entirely in the browser, no preview API route needed.
+  - `POST /api/packs/[key]/apply` (+6 route tests): runs every pack
+    flow through the existing `applyPackFlow` (idempotent per
+    business_id+flow_key) and upserts `product_categories` for the
+    pack's `catalogCategories`. **Offers, quick replies and lead
+    stages are deliberately NOT provisioned into any table** — there
+    is no `offers`/`quick_replies` table in the schema at all;
+    `send_offer` already issues the business's single
+    `consent_settings` coupon regardless of `offer_key` (Part B/C's
+    existing single-coupon-per-contact design, already agreed as
+    fine for v1), and lead stages are free text on `leads.pack_stage`
+    (migration 061) needing no master list. `defaultOffers`/
+    `quickReplies` stay pure preview/display metadata for now. Also
+    stamps `businesses.industry = pack.key` on apply.
+  - `src/lib/packs/submit-templates.ts` (+4 tests) +
+    `POST /api/packs/[key]/templates/submit` (+6 route tests): loops
+    one `createCustomTemplate` call per template × declared language
+    (Meta templates are per-language) — the exact existing single-
+    template submit path (resumable header-media upload included),
+    not a second implementation. A template's image/document header
+    comes from the pack's own placeholder file under
+    `assets/templates/<pack>/` — **the owner must replace these with
+    real art before relying on the result in production**; submitting
+    the committed placeholders as-is will get real templates rejected
+    or approved with throwaway art.
+  - Full suite: 130 files / 1448 tests green; typecheck/lint/build
+    clean.
+  - **Known gaps, deliberately deferred**: no plan/entitlement gating
+    on Apply (applies every flow at `active_default`, ungated — Part
+    B's apply-pack.ts docstring calls this "the caller's job," not
+    decided yet); D2 (flow list/toggle/edit-texts/reset-to-default/
+    test-on-my-phone), D3 (new Settings fields the packs assume —
+    owner_notify_phone, UPI, store address, delivery areas, real-
+    estate budget/location lists), D4 (leads kanban), D5 (375px pass)
+    and D6 (admin apply-on-behalf-of + setup-time tracking) are not
+    started. The sidebar's generic `pathname.startsWith(item.href)`
+    active-state check means "Automations" and the new "Industry
+    packs" both highlight while on `/automations/packs/*` — cosmetic,
+    not fixed (would need touching shared nav-matching logic used by
+    every other item). **T11 (premium UI redesign,
+    `docs/Phase0/T11_PREMIUM_UI.md`) hasn't run yet** — these new
+    pages use the pre-T11 shadcn/dark-slate convention surveyed from
+    `flows/page.tsx`/`automations/page.tsx`, and will need a T11 pass
+    later same as every other page.
+
 - **Flow engine + industry packs — Part C (5 industry packs)** done
   (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`). `src/lib/packs/types.ts`
   wraps a flow-engine `PackDefinition` (Part B) with the non-flow
