@@ -19,6 +19,56 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part D2 (flow list/toggle/edit-
+  texts/reset/test)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`,
+  local commit, not pushed). New page `/automations/flows` lists
+  `business_flows` (distinct from the hand-built Flows-BETA builder
+  at `/flows` — not every `flows` row has a `business_flows` row,
+  but every `business_flows` row has a `flows` row) with an on/off
+  `Switch` (optimistic, `automations/page.tsx`'s convention) and an
+  "Edit text" sheet (reuses D1's `ChatSimulator` for the live
+  preview — one source of truth for both).
+  - **Found and fixed a real bug before D2 could work at all**: D1's
+    apply route reset every flow to `flow.active_default` on every
+    re-apply, which would have silently re-enabled a flow the owner
+    had just toggled off the moment they re-applied the pack (e.g.
+    after a template got rejected and they hit "Apply" again). Fixed
+    by looking up the existing `business_flows.active` first and
+    preserving it across a re-apply — same pattern `edited_texts`
+    already used. Also discovered trigger-matching only ever reads
+    `flows.status`, never `business_flows.active` — so the toggle
+    route flips both together, not just the one that "looks right."
+  - `src/lib/packs/editable-fields.ts` (+8 tests): maps a pack step's
+    OVERRIDABLE_TEXT_KEYS-eligible field(s) using the *compiled*
+    config field name (collect_input's `prompt` → `prompt_text`,
+    matching apply-pack.ts/compile-pack-step.ts exactly) — button/
+    list-row titles aren't included since they're nested, not a
+    top-level config key, so editing them would be a structure edit.
+  - `PATCH /api/business-flows/[id]/texts` (+4 tests): merges the
+    override into `business_flows.edited_texts` AND patches the live
+    `flow_nodes.config` directly, so an edit takes effect immediately
+    without a re-apply.
+  - `POST /api/business-flows/[id]/reset` (+5 tests): clears given (or
+    all) override keys, then re-applies via the same `applyPackFlow`
+    D1 uses — reuses the tested pipeline instead of recomputing
+    default text here.
+  - `POST /api/business-flows/[id]/test` (+5 tests): sends the entry
+    node's text directly to `businesses.owner_notify_phone`
+    (migration 061) via `sendTextMessage`, bypassing the engine
+    entirely (no flow_run/contact) since it's a one-off send.
+  - Full suite: 136 files / 1480 tests green; typecheck/lint/build
+    clean.
+  - **Known gap, deliberately not fixed**: an override is still ONE
+    value for every language (apply-pack.ts's model, not changed
+    here) — editing in English silently replaces the Tamil text too.
+    Fixing this for real needs `edited_texts` keyed per-language
+    (`<nodeKey>.<field>.<lang>`), which is a behavior change to
+    already-shipped Part B code, not a D2 UI task; the editor sheet
+    only shows one language's box at a time and says saving replaces
+    every language, so the behavior is visible, not hidden. `owner_
+    notify_phone` (D3 Settings) still isn't editable anywhere in the
+    UI — "Test on my phone" 400s with a clear message until it is.
+
 - **Flow engine + industry packs — Part D1 (pack apply/preview/submit
   UI)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not
   pushed). New page `/automations/packs` (picker, reusing the

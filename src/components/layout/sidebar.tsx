@@ -69,6 +69,7 @@ const navItems: NavItem[] = [
   { href: "/reports", label: "Reports", icon: FileBarChart },
   { href: "/automations", label: "Automations", icon: Zap },
   { href: "/automations/packs", label: "Industry packs", icon: Sparkles, beta: true },
+  { href: "/automations/flows", label: "Pack flows", icon: Workflow, beta: true },
   { href: "/flows", label: "Flows", icon: Workflow, beta: true },
 ];
 

@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   upserted: [] as Record<string, unknown>[],
   businessUpdates: [] as Record<string, unknown>[],
   auditLogs: [] as Record<string, unknown>[],
+  existingActiveByFlowKey: {} as Record<string, boolean | undefined>,
+  activePassedToApplyPackFlow: [] as Array<boolean | undefined>,
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -18,7 +20,10 @@ vi.mock("@/lib/business/access", () => ({
 }));
 
 vi.mock("@/lib/flows/apply-pack", () => ({
-  applyPackFlow: async () => state.applyResults.shift() ?? { ok: true, flowId: "flow-x" },
+  applyPackFlow: async (input: { active: boolean }) => {
+    state.activePassedToApplyPackFlow.push(input.active);
+    return state.applyResults.shift() ?? { ok: true, flowId: "flow-x" };
+  },
 }));
 
 vi.mock("@/lib/audit/log", () => ({
@@ -30,6 +35,23 @@ vi.mock("@/lib/audit/log", () => ({
 vi.mock("@/lib/admin/admin-client", () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
+      if (table === "business_flows") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: (_col: string, flowKey: string) => ({
+                maybeSingle: async () => ({
+                  data:
+                    state.existingActiveByFlowKey[flowKey] !== undefined
+                      ? { active: state.existingActiveByFlowKey[flowKey] }
+                      : null,
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
       if (table === "product_categories") {
         return { upsert: (rows: Record<string, unknown>[]) => {
           state.upserted.push(...rows);
@@ -66,6 +88,8 @@ describe("POST /api/packs/[key]/apply", () => {
     state.upserted = [];
     state.businessUpdates = [];
     state.auditLogs = [];
+    state.existingActiveByFlowKey = {};
+    state.activePassedToApplyPackFlow = [];
   });
 
   it("404s an unknown pack key", async () => {
@@ -92,6 +116,15 @@ describe("POST /api/packs/[key]/apply", () => {
     expect(state.upserted.length).toBeGreaterThan(0);
     expect(state.businessUpdates[0]).toMatchObject({ industry: "dress_shop" });
     expect(state.auditLogs[0]).toMatchObject({ action: "pack_applied", businessId: "biz-1" });
+  });
+
+  it("preserves a flow the owner already toggled off instead of resetting it to the pack default on re-apply", async () => {
+    state.user = { id: "u1" };
+    state.caller = { userId: "u1", businessId: "biz-1", isPlatformAdmin: false, role: "owner" };
+    const pack = (await import("@/lib/packs")).getPack("dress_shop")!;
+    for (const f of pack.definition.flows) state.existingActiveByFlowKey[f.key] = false;
+    await call("dress_shop");
+    expect(state.activePassedToApplyPackFlow.every((a) => a === false)).toBe(true);
   });
 
   it("returns 207 and reports which flow failed validation", async () => {

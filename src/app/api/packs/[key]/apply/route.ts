@@ -54,13 +54,24 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const flowResults: Array<{ flowKey: string; ok: boolean; flowId?: string; issues?: unknown }> = [];
   for (const flow of pack.definition.flows) {
+    // A re-apply must not silently flip a flow the owner already
+    // toggled off (D2) back on — only a first-ever apply uses the
+    // pack's own default.
+    const { data: existing } = await admin
+      .from("business_flows")
+      .select("active")
+      .eq("business_id", caller.businessId)
+      .eq("flow_key", flow.key)
+      .maybeSingle();
+    const active = (existing as { active?: boolean } | null)?.active ?? flow.active_default;
+
     const result = await applyPackFlow({
       db: admin,
       userId: caller.userId,
       businessId: caller.businessId,
       packKey: pack.key,
       flow,
-      active: flow.active_default,
+      active,
       definitionVersion: DEFINITION_VERSION,
     });
     flowResults.push(
