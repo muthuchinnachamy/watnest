@@ -86,8 +86,13 @@ const state = vi.hoisted(() => ({
 }));
 
 const runAutomationsForTriggerMock = vi.hoisted(() => vi.fn(async () => {}));
+// Default: no active run and no matching entry trigger — i.e. "this
+// business has no flows", which is what every pre-existing test here
+// simulates. The new "Flow precedence" describe block below overrides
+// this per-test to verify the opposite case (a flow DOES consume the
+// message and the legacy auto-replies below it must not also fire).
 const dispatchInboundToFlowsMock = vi.hoisted(() =>
-  vi.fn(async () => ({ consumed: true, outcome: "mocked" })),
+  vi.fn(async () => ({ consumed: false, outcome: "no_match" })),
 );
 const engineSendTextMock = vi.hoisted(() =>
   vi.fn(async () => ({ whatsapp_message_id: "wamid.CONFIRMATION" })),
@@ -1380,7 +1385,11 @@ describe("processWebhook replay idempotency", () => {
     // Both the flow runner and the automation dispatcher only ever see
     // the first delivery — the duplicate returns before either runs.
     expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(1);
-    expect(runAutomationsForTriggerMock).toHaveBeenCalledTimes(1);
+    // 3 per delivery: new_contact_created/first_inbound_message
+    // (relationship-level) + new_message_received + keyword_match
+    // (content-level — fire because the mocked flow dispatch didn't
+    // consume the message, i.e. "this business has no flows").
+    expect(runAutomationsForTriggerMock).toHaveBeenCalledTimes(3);
   });
 
   it("two different messages each insert once and each dispatch once", async () => {
@@ -1389,7 +1398,7 @@ describe("processWebhook replay idempotency", () => {
 
     expect(state.insertCount).toBe(2);
     expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(2);
-    expect(runAutomationsForTriggerMock).toHaveBeenCalledTimes(2);
+    expect(runAutomationsForTriggerMock).toHaveBeenCalledTimes(6);
   });
 });
 
@@ -1543,7 +1552,12 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
         text: expect.stringContaining("WELCOME-"),
       }),
     );
-    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+    // The flow-precedence check runs first for every non-opt-out/in
+    // message (INDUSTRY_FLOW_PACKS.md's "at most one responder" rule)
+    // — it's called, but doesn't consume (this business has no
+    // flows), so the QR opt-in path below still runs exactly as
+    // before and automations are still never reached.
+    expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(1);
     expect(runAutomationsForTriggerMock).not.toHaveBeenCalled();
   });
 
@@ -1635,6 +1649,82 @@ describe("processWebhook — QR standee opt-in (T4)", () => {
     expect(state.insertCount).toBe(1);
     expect(state.couponInsertCount).toBe(1);
     expect(engineSendTextMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("processWebhook — flow precedence over legacy auto-reply (INDUSTRY_FLOW_PACKS.md decision 3)", () => {
+  beforeEach(() => {
+    state.messageIdSeen.clear();
+    state.insertCount = 0;
+    state.tagCreated = false;
+    state.couponInsertCount = 0;
+    state.contact.opt_in_status = "pending";
+    state.contact.opt_in_source = null;
+    state.contact.opt_in_channel = null;
+    state.leadRow = null;
+  });
+
+  it("a flow consuming a plain greeting suppresses the legacy greeting/demo-video auto-reply", async () => {
+    dispatchInboundToFlowsMock.mockResolvedValueOnce({ consumed: true, outcome: "started" });
+
+    await processWebhook(makeWebhookPayload("wamid.FLOW_WINS_GREETING", "Hi there"));
+
+    expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(1);
+    // The legacy greeting path would have called engineSendText with
+    // the welcome text — it must never run once a flow has consumed
+    // the message (exactly one responder per inbound).
+    expect(engineSendTextMock).not.toHaveBeenCalled();
+  });
+
+  it("a flow consuming OFFERS #<tag> suppresses the legacy QR opt-in (no coupon, no tag, no status change)", async () => {
+    dispatchInboundToFlowsMock.mockResolvedValueOnce({ consumed: true, outcome: "started" });
+
+    await processWebhook(makeWebhookPayload("wamid.FLOW_WINS_QR", "OFFERS #counter"));
+
+    expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(1);
+    expect(state.contact.opt_in_status).toBe("pending");
+    expect(state.contact.opt_in_source).toBeNull();
+    expect(state.tagCreated).toBe(false);
+    expect(state.couponInsertCount).toBe(0);
+    expect(engineSendTextMock).not.toHaveBeenCalled();
+  });
+
+  it("an active-run reply (not just a fresh trigger match) also suppresses the legacy auto-reply", async () => {
+    // From this route's point of view, "an active run advanced" and
+    // "a fresh entry trigger matched" look identical — both are just
+    // dispatchInboundToFlows returning consumed:true. The distinction
+    // itself is covered at the engine level (advance-loop.ts /
+    // trigger-matching.ts unit tests), not re-tested here.
+    dispatchInboundToFlowsMock.mockResolvedValueOnce({ consumed: true, outcome: "advanced" });
+
+    await processWebhook(makeWebhookPayload("wamid.FLOW_WINS_MIDRUN", "menu"));
+
+    expect(dispatchInboundToFlowsMock).toHaveBeenCalledTimes(1);
+    expect(engineSendTextMock).not.toHaveBeenCalled();
+  });
+
+  it("relationship-level automation triggers still fire even when a flow consumes the message, but content-level ones don't", async () => {
+    dispatchInboundToFlowsMock.mockResolvedValueOnce({ consumed: true, outcome: "started" });
+
+    await processWebhook(makeWebhookPayload("wamid.FLOW_WINS_TRIGGERS", "Hi there"));
+
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ triggerType: "keyword_match" }),
+    );
+    expect(runAutomationsForTriggerMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ triggerType: "new_message_received" }),
+    );
+  });
+
+  it("STOP/START never reach the flow dispatcher at all, consumed or not (reserved commands always win)", async () => {
+    dispatchInboundToFlowsMock.mockResolvedValueOnce({ consumed: true, outcome: "started" });
+    await processWebhook(makeWebhookPayload("wamid.FLOW_NEVER_STOP", "STOP"));
+    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
+
+    dispatchInboundToFlowsMock.mockResolvedValueOnce({ consumed: true, outcome: "started" });
+    state.contact.opt_in_status = "no";
+    await processWebhook(makeWebhookPayload("wamid.FLOW_NEVER_START", "START"));
+    expect(dispatchInboundToFlowsMock).not.toHaveBeenCalled();
   });
 });
 

@@ -1078,6 +1078,15 @@ async function processMessage(
   // the QR regex — so this ordering is belt-and-suspenders rather
   // than load-bearing, but it's what's asked for and it's free.
   // ============================================================
+  // `autoReplyAllowed` (P0 Part D's plan gate) is computed once,
+  // inside the `if (contentText)` block below for a text/interactive
+  // inbound, or lazily at the bottom for a non-text one. `null` means
+  // "not computed yet" — never reset back to null once set.
+  // `flowDispatchedForThisMessage` records whether the flow-precedence
+  // block below already gave dispatchInboundToFlows a chance for this
+  // inbound, so the bottom block never calls it a second time.
+  let autoReplyAllowed: boolean | null = null
+  let flowDispatchedForThisMessage = false
   if (contentText) {
     // Computed up front (instead of right before the opt_out branch
     // below, where this used to live) so STOP always wins over the
@@ -1145,6 +1154,77 @@ async function processMessage(
         text: contentText,
       })
       if (freeTextResult.handled) return
+    }
+
+    // ============================================================
+    // Flow runner gets first refusal over every legacy hardcoded
+    // auto-reply below (catalog MENU, QR/keyword opt-in, greeting +
+    // demo video, opt-in fallback) — INDUSTRY_FLOW_PACKS.md's
+    // precedence rule: at most one responder per inbound message. A
+    // contact with an active run, or whose text/button matches an
+    // active flow's entry trigger, is handled by the flow and none of
+    // the legacy checks below run. Excluded for opt_out/opt_in the
+    // same way the restart/demo checks above are — STOP and START are
+    // reserved built-in commands and must never be shadowed by a
+    // client's own flow trigger (e.g. a keyword trigger literally
+    // matching "start") — and gated by the same auto-reply plan check
+    // that used to live only at the bottom of this function.
+    // ============================================================
+    const { data: planRowForFlow } = await supabaseAdmin()
+      .from('businesses')
+      .select('plan, status, trial_ends_at')
+      .eq('id', config.business_id)
+      .maybeSingle()
+    autoReplyAllowed = planRowForFlow ? canUseAutoReply(planRowForFlow as BusinessPlanContext) : false
+
+    if (
+      consentClassification !== 'opt_out' &&
+      consentClassification !== 'opt_in' &&
+      autoReplyAllowed
+    ) {
+      flowDispatchedForThisMessage = true
+      const flowResult = await dispatchInboundToFlows({
+        userId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        message:
+          interactiveReplyId
+            ? {
+                kind: 'interactive_reply',
+                reply_id: interactiveReplyId,
+                reply_title: contentText ?? '',
+                meta_message_id: message.id,
+              }
+            : {
+                kind: 'text',
+                text: contentText ?? message.text?.body ?? '',
+                meta_message_id: message.id,
+              },
+        isFirstInboundMessage,
+      })
+      if (flowResult.consumed) {
+        // Relationship-level triggers still fire even when a flow
+        // consumes the message — they're about WHO is messaging, not
+        // what they said. Content-level triggers (new_message_received/
+        // keyword_match) are suppressed, same as the bottom block used
+        // to do — the customer is navigating the bot, not sending a
+        // fresh trigger word for automations.
+        const relationshipTriggers: ('new_contact_created' | 'first_inbound_message')[] = []
+        if (contactOutcome.wasCreated) relationshipTriggers.push('new_contact_created')
+        if (isFirstInboundMessage) relationshipTriggers.push('first_inbound_message')
+        for (const triggerType of relationshipTriggers) {
+          runAutomationsForTrigger({
+            userId,
+            triggerType,
+            contactId: contactRecord.id,
+            context: {
+              message_text: contentText ?? message.text?.body ?? '',
+              conversation_id: conversation.id,
+            },
+          }).catch((err) => console.error('[automations] dispatch failed:', err))
+        }
+        return
+      }
     }
 
     // Demo catalog flow: "MENU" / "மெனு" typed at any time jumps back
@@ -1362,7 +1442,14 @@ async function processMessage(
   }
 
   // ============================================================
-  // Flow runner dispatch.
+  // Flow runner dispatch for whatever didn't already get a chance
+  // above — a non-text inbound (image/location/etc., which the
+  // `if (contentText)` block above never runs for) is dispatched here
+  // for the first and only time. A text/interactive inbound already
+  // went through the flow-precedence block above
+  // (`flowDispatchedForThisMessage`); if it's reached this point, that
+  // block ran and did NOT consume it (a consuming flow already
+  // returned), so it is NOT re-dispatched here.
   //
   // If the runner consumes the message (it either advanced an active
   // run or started a new one), we suppress the `new_message_received`
@@ -1386,34 +1473,39 @@ async function processMessage(
   // (greeting, catalog, QR/keyword opt-in, demo prospect flow) are
   // untouched — only the two genuinely tenant-configurable auto-reply
   // mechanisms, flows and automations, are gated here.
-  const { data: planRow } = await supabaseAdmin()
-    .from('businesses')
-    .select('plan, status, trial_ends_at')
-    .eq('id', config.business_id)
-    .maybeSingle()
-  const autoReplyAllowed = planRow ? canUseAutoReply(planRow as BusinessPlanContext) : false
+  if (autoReplyAllowed === null) {
+    const { data: planRow } = await supabaseAdmin()
+      .from('businesses')
+      .select('plan, status, trial_ends_at')
+      .eq('id', config.business_id)
+      .maybeSingle()
+    autoReplyAllowed = planRow ? canUseAutoReply(planRow as BusinessPlanContext) : false
+  }
 
   if (autoReplyAllowed) {
-    const flowResult = await dispatchInboundToFlows({
-      userId,
-      contactId: contactRecord.id,
-      conversationId: conversation.id,
-      message:
-        interactiveReplyId
-          ? {
-              kind: 'interactive_reply',
-              reply_id: interactiveReplyId,
-              reply_title: contentText ?? '',
-              meta_message_id: message.id,
-            }
-          : {
-              kind: 'text',
-              text: contentText ?? message.text?.body ?? '',
-              meta_message_id: message.id,
-            },
-      isFirstInboundMessage,
-    })
-    const flowConsumed = flowResult.consumed
+    let flowConsumed = false
+    if (!flowDispatchedForThisMessage) {
+      const flowResult = await dispatchInboundToFlows({
+        userId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        message:
+          interactiveReplyId
+            ? {
+                kind: 'interactive_reply',
+                reply_id: interactiveReplyId,
+                reply_title: contentText ?? '',
+                meta_message_id: message.id,
+              }
+            : {
+                kind: 'text',
+                text: contentText ?? message.text?.body ?? '',
+                meta_message_id: message.id,
+              },
+        isFirstInboundMessage,
+      })
+      flowConsumed = flowResult.consumed
+    }
 
     // Fire any automations that react to this webhook event. All dispatches
     // run here (not earlier) so the contact, conversation, and inbound

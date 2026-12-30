@@ -19,6 +19,46 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — post-Part-B cleanup + precedence
+  fix** (3 decisions agreed after Part B shipped, each its own local
+  commit, not pushed yet):
+  1. Part B's commit itself (`23efccc`) is the checkpoint below.
+  2. `flows/engine.ts` (~1360 lines after Part B) split into 7 focused
+     modules — `engine-pure.ts`, `trigger-matching.ts`,
+     `session-store.ts`, `node-executors.ts`, `advance-loop.ts`,
+     `reply-fallback.ts`, `wait-scheduler.ts` — each under 400 lines;
+     `engine.ts` itself is now the 393-line orchestrator
+     (dispatchInboundToFlows/handleReplyForActiveRun/startNewRun). No
+     behavior change — full suite green before and after (`db7a2d0`).
+  3. **Precedence fix**: the webhook (`route.ts`) now calls
+     `dispatchInboundToFlows` BEFORE the legacy hardcoded
+     greeting/catalog-MENU/QR-opt-in auto-replies, not after — at most
+     one responder per inbound. If a flow consumes the message
+     (active run OR a matching entry trigger), the legacy handlers
+     below never run; relationship-level automation triggers
+     (`new_contact_created`/`first_inbound_message`) still fire,
+     content-level ones (`new_message_received`/`keyword_match`)
+     don't — same suppression semantics as before, just evaluated
+     earlier. STOP **and START** are excluded from this check (reserved
+     commands, must never be shadowed by a client's own flow trigger).
+     This also fixes a latent bug: a customer mid-flow who typed a
+     greeting-like word ("hi"/"menu") used to hit the legacy
+     greeting/catalog check first regardless of their active run.
+     5 new tests in `route.test.ts`'s new "flow precedence" describe
+     block; the existing suite's `dispatchInboundToFlows` mock default
+     flipped from `consumed:true` to `consumed:false` (it was only
+     ever safe as `true` because of the OLD call order — every
+     existing test simulates "this business has no flows", which is
+     `consumed:false`) — 4 pre-existing count/call assertions updated
+     to match, none of their actual behavioral assertions changed.
+  - **Still not wired**: `qr_tag`/`ad_referral` trigger matching
+    itself (decision 4, explicitly deferred to Part C — `OFFERS
+    #<tag>` still can't be *matched* by a flow yet, only pre-empted by
+    one if a flow already has an active run or a keyword/button_id/
+    first_inbound_message trigger).
+  - Migration `061` still not applied to dev/prod (pending from Part
+    B) — the user is applying it to dev separately.
+
 - **Flow engine + industry packs — Part A (audit) + Part B (engine
   extensions)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`). Part A
   recommended **extending** the existing Flows (BETA) engine
@@ -79,10 +119,8 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
     table yet); `show_catalog` v1 is one flat list, no nested
     browsing/pagination; `qr_tag`/`ad_referral` triggers aren't wired
     into the webhook route yet (deferred to whichever Part C pack needs
-    them); `engine.ts` is now ~1360 lines, well past the ~400-line
-    guidance — flagged, not split now (the dispatch loop's closures
-    make a safe split nontrivial; redone only once Part C's actual pack
-    shapes are known, so it isn't split twice).
+    them); `engine.ts` grew to ~1360 lines, past the ~400-line guidance
+    — since split into focused modules, see the entry above.
   - **Not started**: Part B5, migrating the existing hardcoded
     greeting/menu/catalog/offer/qr_tag behavior onto the engine as a
     "core" pack — flagged in Part A as higher-risk (touches the
