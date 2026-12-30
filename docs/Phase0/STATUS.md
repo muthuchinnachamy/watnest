@@ -19,6 +19,66 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part C (5 industry packs)** done
+  (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`). `src/lib/packs/types.ts`
+  wraps a flow-engine `PackDefinition` (Part B) with the non-flow
+  metadata Part C asks for (`templates`/`defaultOffers`/
+  `quickReplies`/`catalogCategories`/`leadStages`/`seasonalIdeas`/
+  `assetPlaceholders`) — nothing here is read by the engine itself;
+  it's what Part D's apply/preview UI will consume to provision
+  offers/quick-replies/catalog/lead-stage rows and bulk-submit
+  templates to Meta. `src/lib/packs/index.ts` registers the 5:
+  `dress_shop`, `real_estate` (3 flows — first_message/qr_tag/
+  ad_referral, decision 4's triggers used here, not re-wired directly
+  into the webhook since a flow's own entry trigger already covers
+  it), `grocery`, `restaurant_catering`, `digital_marketing_agency`
+  (the last 3 are lead businesses: `real_estate`,
+  `restaurant_catering`'s catering side, `digital_marketing_agency`).
+  Placeholder assets (tiny real PNG/PDF stand-ins) under
+  `assets/templates/<pack>/`, per the spec's literal layout.
+  Tests: `src/lib/packs/index.test.ts` (56) validates every pack's
+  shape/language-coverage/asset-references; `apply-integration.test.ts`
+  (7) actually runs every flow through the real `applyPackFlow`
+  pipeline (fake DB) including a re-apply idempotency check — full
+  suite 124 files/1414 tests green, typecheck/lint/build clean.
+  **Known gaps, flagged not silently dropped** (none block Part D,
+  all are either pack-DSL limits already flagged in Part B, or
+  genuinely new Part D/engine work):
+  - `show_catalog` v1's flat single-level list (already flagged in
+    Part B) means "tap a category → see its products → tap a
+    product → Interested" collapses into one generic "interested in
+    something you saw?" prompt per pack, not per-product branching.
+  - `pack-schema.ts`'s step vocabulary has no condition/branch step
+    (unlike the hand-built engine's own `condition` node type) — so
+    "tag 'hot' when timeline is Now" (real_estate) isn't expressible;
+    the value is still captured as a lead field, just not auto-tagged.
+  - dress_shop's "customer sends a photo with no active session →
+    tag + reply + handoff" needs an image-kind entry trigger —
+    `findEntryFlow` only matches text/button_id today.
+  - `schedule_template` jobs (day-2/day-7 follow-ups, visit/call
+    reminders) aren't cancelled on a later customer reply the way a
+    `wait` node's job is, and nothing cancels them on a lead stage
+    change to Won/Lost yet — that's Part D4's job ("change stage →
+    cancels pending follow-ups"); the "replied" half belongs with it
+    too (one shared cancellation helper), not duplicated per-pack.
+  - Per-business editable location/budget/delivery-area lists and
+    UPI ID/QR (Part D3 settings) aren't wired — packs use fixed
+    choice lists / free-text prompts as v1 defaults.
+  - grocery's "photo of shopping list" isn't accepted by
+    `collect_input` (text-only validation); its monthly-kit reminder
+    needs a recurring-broadcast primitive (run on the 1st of every
+    month for every tagged contact) that doesn't exist yet —
+    `flow_scheduled_jobs` only schedules relative to one flow run.
+  - `restaurant_catering`'s catering lead is recorded with
+    `lead_source: 'flow'`, not `'catering'` — the CHECK on
+    `leads.lead_source` (migration 061, still unapplied anywhere)
+    only allows `flow`/`ad`/`qr`/`manual`; widening it felt out of
+    place for Part C's data-only scope. The `catering_lead` tag is
+    what actually distinguishes it from a pre-order.
+  - `send_media`'s `asset_key` still isn't resolved to a real
+    sendable URL anywhere (flagged in Part B too) — the placeholder
+    files under `assets/templates/` aren't uploaded/servable yet.
+
 - **Flow engine + industry packs — post-Part-B cleanup + precedence
   fix** (3 decisions agreed after Part B shipped, each its own local
   commit, not pushed yet):
