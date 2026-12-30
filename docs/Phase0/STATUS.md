@@ -19,6 +19,70 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part F (docs + final report),
+  closing the whole feature** done (`docs/Phase0/
+  INDUSTRY_FLOW_PACKS.md`, local commit, not pushed). New
+  `docs/flows/README.md` (how the engine resolves an inbound message
+  into trigger-match/session-advance/fallback/scheduling decisions;
+  how to register a new pack with a copyable `IndustryPackManifest` +
+  `PackDefinition` skeleton; how to add a language — one row in
+  `src/lib/i18n/languages.ts`, no migration) and
+  `docs/flows/ONBOARDING_CHECKLIST.md` (a one-hour setup-visit table:
+  connect number → apply pack → Settings → Business fields → catalog
+  → templates → contacts import → test → first broadcast — honestly
+  flags that the catalog-upload step has no in-app UI yet, see below).
+  Final report for the whole Parts A-F effort:
+  - **Part A's finding** (no new code, an architecture decision):
+    extend the existing Flows (BETA) engine
+    (`flows`/`flow_nodes`/`flow_runs`, migration 010) rather than
+    build a second engine or migrate onto Automations — approved and
+    is what B-F are all built on.
+  - **Files**: 115 files changed across Parts B-E (+12,318/-1,156
+    lines; Part A was audit-only). Two new migrations:
+    `061_flow_packs_engine.sql` (the engine extensions: 4 trigger
+    types, 7 node types, `business_flows`, `flow_scheduled_jobs`,
+    `conversations.last_customer_message_at`, `leads`/`businesses`
+    additive columns) and `062_business_assets_storage.sql` (the
+    `business-assets` storage bucket for Part D3's UPI QR upload).
+    **Neither is confirmed applied to any DB yet** — this must happen,
+    dev first, before anything in this feature can be used for real;
+    nothing here was pushed to the `watnest` remote either, per
+    standing instruction.
+  - **5 packs, 7 flows total**: `dress_shop` (1 flow), `real_estate`
+    (3: first-message, QR, ad), `grocery` (1), `restaurant_catering`
+    (1), `digital_marketing_agency` (1). 3 of the 5 are
+    `isLeadBusiness` packs feeding the Part D4 leads view
+    (`real_estate`, `restaurant_catering`, `digital_marketing_agency`).
+  - **Templates**: 4 per pack, 20 total — all submittable via each
+    pack's "Submit all"/"Fix and resubmit" UI (Part D1).
+  - **Tests**: 147 files / 1558 tests green; `npm run typecheck`,
+    `npm run lint` (0 errors) and `npm run build` all clean.
+    `npm run test:regression`'s A9/A10 fail against the dev Supabase
+    project for a pre-existing, already-documented reason (migration
+    058 not applied there) — unrelated to this feature.
+  - **Skipped / flagged, not silently fixed**:
+    - No in-app product-catalog management UI exists anywhere in the
+      codebase (confirmed by grep — `product_categories`/`products`
+      have no page or API route) — `show_catalog` nodes work once
+      products exist, but nothing in this feature adds a way to add
+      them. Out of scope for this task; flagged in the onboarding
+      checklist rather than worked around.
+    - `qr_tag`/`ad_referral` triggers exist in the pack schema but
+      aren't wired into the webhook's plain-text entry point
+      (pre-existing Part C gap, confirmed again this session via
+      `trigger-matching.test.ts`).
+    - No automatic "send a template instead" fallback when the 24h
+      service window is closed for an ordinary in-flow auto-advance
+      send — only the `wait`-job resumption path checks the window at
+      all (throws rather than substituting).
+    - `send_offer` always issues the one `consent_settings` coupon
+      regardless of `offer_key` — a pack's `defaultOffers` are
+      informational copy, not yet wired to distinct real offers.
+    - Full nested catalog-browsing parity with the old demo flow
+      (per-product Interested/Hold/Ask-details inside the chat) is a
+      deliberate non-goal of the generic `show_catalog` node
+      (`node-handlers-catalog.ts`'s own header).
+
 - **Flow engine + industry packs — Part E (tests)** done
   (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not pushed).
   Went through every bullet of Part E's own checklist and either
@@ -688,12 +752,12 @@ investigation, don't conflate with the above.
 - [ ] **4. Later**: Razorpay subscriptions (shared Razorpay account
       with another product → filter by `notes.product='watnest'`),
       mobile PWA polish.
-- [ ] **5. Flow engine + industry packs**
-      (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`) — Part A (audit) + Part B
-      (engine extensions) done, see Done above; migration 061 not yet
-      applied to dev/prod. Next: Part C (5 industry packs), Part D
-      (apply/preview/edit UI + leads view), Part E (tests), Part F
-      (docs + one local commit at the end).
+- [x] **5. Flow engine + industry packs**
+      (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`) — Parts A-F all done, see
+      Done above (Part F has the full final report). **Not yet
+      usable in prod**: migrations 061 and 062 are not yet applied to
+      dev or prod, and nothing in this feature has been pushed to the
+      `watnest` remote — both pending explicit go-ahead.
 
 ## Prod facts (no secrets)
 
