@@ -19,6 +19,47 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Demo pack-switcher** — new migration `063_demo_pack_switcher.sql`
+  (`businesses.is_demo_number`, default FALSE) + `src/lib/flows/
+  demo-switcher.ts`, wired into the webhook. Lets HomeButton's own
+  demo/pilot number demo any of the 5 industry packs on request,
+  found needed after testing the grocery pack live on that number and
+  still getting the old saree/kurta demo flow — root cause: every
+  single-flow pack triggers only on `first_message`, and the generic
+  engine always lets an active run (or a contact's non-first message)
+  win over trigger-matching, so a per-pack keyword could never
+  interrupt an in-progress demo anyway. See `demo-switcher.ts`'s own
+  header for the full reasoning.
+  - Command word is **"switch" / "மாற்று"** (exact match) —
+    deliberately NOT "menu" or "demo": both already reserved on this
+    exact business by older features (`src/lib/leads/lead-return.ts`'s
+    `DEMO_KEYWORD_RE`, and the legacy catalog demo flow's "MENU"/
+    "மெனு" jump-back). Confirmed via grep before picking a word, not
+    assumed.
+  - Flow: "switch" → picker list of every pack currently applied
+    (`business_flows`, active=true). Tap a row → no active run: start
+    that pack's flow immediately; an active run exists: Yes/Cancel
+    confirm first (the target pack key travels inside the Yes
+    button's own id, `demo_switch_yes:<packKey>` — no extra table or
+    expiry logic needed to remember what was picked between the two
+    messages). Yes → `endRun` + `cancelPendingJobsForFlowRun` on the
+    old run, then starts the new one via a new `startFlowRunForContact`
+    (mirrors `engine.ts`'s private `startNewRun`, but takes an
+    explicit flow instead of going through trigger-matching).
+  - Gated entirely by `is_demo_number` (default off) — every real
+    client's business is untouched; checked at the same precedence
+    tier as STOP/START in the webhook, before the flow engine's own
+    active-run check ever runs.
+  - 10 new tests (`demo-switcher.test.ts`): picker list, no-packs
+    case, direct start, confirm-required start, confirmed switch
+    (old run ended + jobs cancelled), cancel (old run untouched),
+    pack-no-longer-applied, unrelated replies left alone, and an
+    explicit check that "menu"/"demo" are NOT treated as the switch
+    command. Full suite 148 files/1568 tests green; typecheck/lint (0
+    errors)/build all clean.
+  - **Not yet applied anywhere** — migration 063 is local-only at the
+    time of this entry, same as the rest of this feature.
+
 - **Flow engine + industry packs — Part F (docs + final report),
   closing the whole feature** done (`docs/Phase0/
   INDUSTRY_FLOW_PACKS.md`, local commit, not pushed). New

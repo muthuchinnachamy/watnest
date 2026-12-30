@@ -14,6 +14,7 @@ import { normalizePhone, phonesMatch } from '@/lib/whatsapp/phone-utils'
 import { verifyMetaWebhookSignature, verifyWebhookVerifyToken } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { handleDemoSwitchMessage } from '@/lib/flows/demo-switcher'
 import { classifyConsentKeyword } from '@/lib/contacts/consent-keywords'
 import { resolveConsentSettings, resolveBusinessName } from '@/lib/contacts/consent-settings'
 import { handleConsentKeywordMessage } from '@/lib/contacts/consent-webhook'
@@ -1154,6 +1155,32 @@ async function processMessage(
         text: contentText,
       })
       if (freeTextResult.handled) return
+    }
+
+    // Pack-switcher ("switch"/"மாற்று") — HomeButton's own demo
+    // number only (businesses.is_demo_number, migration 063). See
+    // src/lib/flows/demo-switcher.ts's header for why this needs its
+    // own precedence tier instead of a per-pack keyword trigger, and
+    // why "switch" was chosen over "menu"/"demo" (both already
+    // reserved by other checks in this same function).
+    if (consentClassification !== 'opt_out') {
+      const { data: demoNumberRow } = await supabaseAdmin()
+        .from('businesses')
+        .select('is_demo_number')
+        .eq('id', config.business_id)
+        .maybeSingle()
+      if ((demoNumberRow as { is_demo_number?: boolean } | null)?.is_demo_number) {
+        const demoSwitchResult = await handleDemoSwitchMessage(supabaseAdmin(), {
+          userId,
+          businessId: config.business_id,
+          contactId: contactRecord.id,
+          conversationId: conversation.id,
+          message: interactiveReplyId
+            ? { kind: 'interactive_reply', replyId: interactiveReplyId }
+            : { kind: 'text', text: contentText },
+        })
+        if (demoSwitchResult.handled) return
+      }
     }
 
     // ============================================================
