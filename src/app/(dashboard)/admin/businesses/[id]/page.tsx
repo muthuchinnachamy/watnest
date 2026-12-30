@@ -24,6 +24,7 @@ import type { BusinessRole } from '@/lib/auth/permissions';
 import { OnboardingChecklist } from '@/components/business/onboarding-checklist';
 import { ConnectNumberPanel } from '@/components/settings/connect-number-panel';
 import { OffersPanel } from '@/components/settings/offers-panel';
+import { PackApplyPanel } from '@/components/admin/pack-apply-panel';
 import { ErrorsTable } from '@/app/(dashboard)/admin/errors/page';
 import { DebugPanel } from '@/components/admin/debug-panel';
 
@@ -616,6 +617,7 @@ export default function AdminBusinessDetailPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <ConnectNumberPanel businessId={business.id} connectionType={business.connection_type} />
         <OffersPanel businessId={business.id} />
+        <PackApplyPanel businessId={business.id} />
       </div>
 
       <Card className="border-slate-800 bg-slate-900">

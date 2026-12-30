@@ -19,6 +19,35 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part D6 (admin apply-on-behalf +
+  setup-time) — Part D now fully done (D1-D6)** (`docs/Phase0/
+  INDUSTRY_FLOW_PACKS.md`, local commit, not pushed). Admin →
+  Businesses → a business now has an "Industry pack" card
+  (`PackApplyPanel`): pick a pack, click Apply, done — reuses the
+  owner-facing `POST /api/packs/[key]/apply` exactly as-is (it
+  already accepts a `businessId` and `requireAction`'s platform-admin
+  short-circuit already let an admin through) — no separate admin-
+  only apply endpoint needed.
+  - **Setup-time metric**: hours from pack-applied to first *sent*
+    broadcast, shown in the same card. `src/lib/packs/setup-time.ts`
+    (+4 tests) reads it from two tables that already carry it — no
+    new column: the earliest `audit_log` row with
+    `action='pack_applied'` for the business (the apply route already
+    writes one), and the earliest `broadcasts` row with
+    `status='sent'`. A sent broadcast dated *before* the pack was
+    applied (e.g. on the legacy single-account flow) doesn't count.
+  - `GET /api/admin/businesses/[id]/setup-time` (+3 route tests):
+    platform-admin-only, same `isPlatformAdminEmail` convention as
+    the sibling `checklist` admin route.
+  - Full suite: 143 files / 1522 tests green; typecheck/lint/build
+    clean.
+  - **Not built**: a persisted "setup visit" record (who did the
+    visit, when, notes) — D6's spec just says "apply a pack on behalf
+    of a client," which the reused endpoint already does; a dedicated
+    visit log would be new scope beyond what Part D's own line asks
+    for, and the business's own `audit_log` `pack_applied` row already
+    captures who/when for free.
+
 - **Flow engine + industry packs — Part D5 (375px pass)** done
   (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not pushed).
   Static audit (no dev server per CLAUDE.md — reasoned from the
