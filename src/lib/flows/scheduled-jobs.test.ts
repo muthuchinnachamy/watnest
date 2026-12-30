@@ -91,7 +91,7 @@ function makeFakeDb(tables: Record<string, Row[]>) {
   };
 }
 
-const { runFlowScheduledJobsCron } = await import("./scheduled-jobs");
+const { runFlowScheduledJobsCron, cancelPendingJobsForFlowRun } = await import("./scheduled-jobs");
 
 function baseJob(overrides: Row = {}): Row {
   return {
@@ -215,5 +215,18 @@ describe("runFlowScheduledJobsCron", () => {
     const result = await runFlowScheduledJobsCron();
     expect(result.processed).toBe(0);
     expect(resumeFlowRunAfterWait).not.toHaveBeenCalled();
+  });
+});
+
+describe("cancelPendingJobsForFlowRun", () => {
+  it("cancels only the pending jobs for that flow run, leaving other runs and non-pending jobs alone", async () => {
+    const target = baseJob({ id: "job-1", flow_run_id: "run-1", status: "pending" });
+    const alreadyDone = baseJob({ id: "job-2", flow_run_id: "run-1", status: "done" });
+    const otherRun = baseJob({ id: "job-3", flow_run_id: "run-2", status: "pending" });
+    const db = makeFakeDb({ flow_scheduled_jobs: [target, alreadyDone, otherRun] });
+    await cancelPendingJobsForFlowRun(db as unknown as Parameters<typeof cancelPendingJobsForFlowRun>[0], "run-1");
+    expect(target.status).toBe("cancelled");
+    expect(alreadyDone.status).toBe("done");
+    expect(otherRun.status).toBe("pending");
   });
 });

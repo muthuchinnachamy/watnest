@@ -41,6 +41,7 @@
  */
 
 import { supabaseAdmin } from "./admin-client";
+import { cancelPendingJobsForFlowRun } from "./scheduled-jobs";
 import { advanceFromNodeKey } from "./advance-loop";
 import { runFallbackForReply } from "./reply-fallback";
 import { findEntryFlow } from "./trigger-matching";
@@ -268,11 +269,7 @@ async function handleReplyForActiveRun(
   // first place.
   if (currentNode.node_type === "wait") {
     const cfg = currentNode.config as unknown as WaitNodeConfig;
-    await db
-      .from("flow_scheduled_jobs")
-      .update({ status: "cancelled" })
-      .eq("flow_run_id", run.id)
-      .eq("status", "pending");
+    await cancelPendingJobsForFlowRun(db, run.id);
     const outcome = await advanceFromNodeKey(db, run, cfg.next_node_key, nodes);
     return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
   }

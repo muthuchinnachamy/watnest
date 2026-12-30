@@ -28,6 +28,22 @@ interface ScheduledJobRow {
 
 const MAX_ATTEMPTS = 3;
 
+/**
+ * Cancels every still-pending job (wait or schedule_template) for one
+ * flow run — shared by engine.ts's "reply while at a wait node" path
+ * and Part D4's "lead moved to Won/Lost" path (INDUSTRY_FLOW_PACKS.md
+ * Part C's flagged gap: a `schedule_template` follow-up isn't tied to
+ * a `wait` node, so it keeps sending after the run has effectively
+ * ended unless something cancels it explicitly). Not wired to every
+ * inbound reply — only to a lead's own stage change — see
+ * INDUSTRY_FLOW_PACKS.md Part D4 and STATUS.md for the narrower scope
+ * kept here vs. the broader "cancel on any reply" idea floated in
+ * Part C, which would be a webhook-level behavior change, not this.
+ */
+export async function cancelPendingJobsForFlowRun(db: AdminClient, flowRunId: string): Promise<void> {
+  await db.from("flow_scheduled_jobs").update({ status: "cancelled" }).eq("flow_run_id", flowRunId).eq("status", "pending");
+}
+
 export async function runFlowScheduledJobsCron(now: Date = new Date()): Promise<{ processed: number }> {
   const db = supabaseAdmin();
   const { data: due, error } = await db

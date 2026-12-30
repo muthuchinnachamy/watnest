@@ -19,6 +19,46 @@ pending migration 058 apply + Meta dashboard config (Part 1 of
 
 ## Done (recent → older)
 
+- **Flow engine + industry packs — Part D4 (leads view)** done
+  (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit, not pushed).
+  New `/leads` page: a column-per-stage board for the three pack
+  that write to `leads` (`real_estate`/`restaurant_catering`/
+  `digital_marketing_agency` — `IndustryPackManifest.isLeadBusiness`,
+  via `set_lead` steps already built in Part B/C). Scoped to pack
+  leads only (`pack_key IS NOT NULL`) — Watnest's own sales-pipeline
+  leads (migration 031, Demo business only) are never touched by this
+  page or its API.
+  - `GET /api/leads` (+9 route tests): lists the business's pack
+    leads, resolving each one's conversation via its own
+    `flow_run_id` (not a fresh contact lookup — a lead always has
+    exactly the one run that created it). `PATCH /api/leads/[id]`
+    (+7 route tests): changes `pack_stage`; ownership-checked like
+    every other business-scoped route.
+  - **The flagged Part C gap — "nothing cancels a pending
+    `schedule_template` follow-up on a lead's stage change" — is
+    fixed here.** `src/lib/flows/scheduled-jobs.ts` gained
+    `cancelPendingJobsForFlowRun` (+1 test), generalizing the
+    cancel-on-reply logic engine.ts already had for `wait` jobs (now
+    refactored to call the same helper — no behavior change there).
+    The `PATCH` route calls it whenever the new stage is terminal
+    (`src/lib/packs/lead-stages.ts`'s `isTerminalLeadStage`: "Won",
+    "Lost", "Completed" — the exact strings all three packs'
+    `leadStages` lists already use, +4 tests). Scoped to just that
+    lead's own flow run — deliberately narrower than "cancel every
+    pending job on any reply," which would be a webhook-level
+    behavior change affecting every business, not this task.
+  - Stage columns come from the pack's own `leadStages` list
+    (`GET /api/packs/[key]`) when reachable, else a small fallback
+    list — the page still renders if a manifest 404s.
+  - Full suite: 141 files / 1515 tests green; typecheck/lint/build
+    clean.
+  - **Known gap, deliberately not built here**: the board uses a
+    `<Select>` per card to change stage, not drag-and-drop — same
+    pragmatic choice as D1/D2's UI, consistent with "no ad-hoc new
+    interaction patterns under time pressure." The existing
+    `/pipelines` page's drag-and-drop `PipelineBoard` component is a
+    different table (`deals`) entirely and wasn't reused or extended.
+
 - **Flow engine + industry packs — Part D3 (Settings fields the packs
   need)** done (`docs/Phase0/INDUSTRY_FLOW_PACKS.md`, local commit,
   not pushed; new migration `062_business_assets_storage.sql`, also

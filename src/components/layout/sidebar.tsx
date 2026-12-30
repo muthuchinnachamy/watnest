@@ -30,6 +30,7 @@ import {
   ShoppingBag,
   AlertTriangle,
   Sparkles,
+  Target,
 } from "lucide-react";
 import {
   Avatar,
@@ -60,6 +61,7 @@ const navItems: NavItem[] = [
   { href: "/inbox", label: "Inbox", icon: MessageSquare },
   { href: "/contacts", label: "Contacts", icon: Users },
   { href: "/pipelines", label: "Pipelines", icon: GitBranch },
+  { href: "/leads", label: "Leads", icon: Target, beta: true },
   { href: "/enquiries", label: "Enquiries", icon: ShoppingBag },
   { href: "/broadcasts", label: "Broadcasts", icon: Radio },
   { href: "/responses", label: "Responses", icon: MousePointerClick },
